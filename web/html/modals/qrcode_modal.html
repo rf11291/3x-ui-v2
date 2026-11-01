@@ -239,7 +239,7 @@
         return app.subSettings.subURI + subID;
       },
       genSubJsonLink(subID) {
-        return app.subSettings.subJsonURI + subID;
+        return URLBuilder.withSubscriptionFormat(app.subSettings.subJsonURI + subID, 'json');
       },
       revertOverflow() {
         const elements = document.querySelectorAll(".qr-tag");

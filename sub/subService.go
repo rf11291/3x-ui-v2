@@ -1393,6 +1393,8 @@ func (s *SubService) BuildURLs(scheme, hostWithPort, subPath, subJsonPath, subCl
 	subURL = s.buildSingleURL(configuredSubURI, baseScheme, baseHostWithPort, subPath, subId, linkOptions)
 	subJsonURL = s.buildSingleURL(configuredSubJsonURI, baseScheme, baseHostWithPort, subJsonPath, subId, linkOptions)
 	subClashURL = s.buildSingleURL(configuredSubClashURI, baseScheme, baseHostWithPort, subClashPath, subId, linkOptions)
+	subJsonURL = service.SubscriptionURLWithFormat(subJsonURL, "json")
+	subClashURL = service.SubscriptionURLWithFormat(subClashURL, "clash")
 
 	return subURL, subJsonURL, subClashURL
 }

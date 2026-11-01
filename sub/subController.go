@@ -3,6 +3,7 @@ package sub
 import (
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -83,14 +84,40 @@ func NewSUBController(
 // on the provided router group.
 func (a *SUBController) initRouter(g *gin.RouterGroup) {
 	gLink := g.Group(a.subPath)
-	gLink.GET(":subid", a.subs)
+	gLink.GET(":subid", a.subscriptionHandler(""))
 	if a.jsonEnabled {
 		gJson := g.Group(a.subJsonPath)
-		gJson.GET(":subid", a.subJsons)
+		gJson.GET(":subid", a.subscriptionHandler("json"))
 	}
 	if a.clashEnabled {
 		gClash := g.Group(a.subClashPath)
-		gClash.GET(":subid", a.subClashs)
+		gClash.GET(":subid", a.subscriptionHandler("clash"))
+	}
+}
+
+// subscriptionHandler preserves the format when a reverse proxy maps multiple
+// public subscription URLs to the same path. Explicit formats precede HTML
+// content negotiation, but cannot enable a disabled subscription format.
+func (a *SUBController) subscriptionHandler(defaultFormat string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch strings.ToLower(c.DefaultQuery("format", defaultFormat)) {
+		case "":
+			a.subs(c)
+		case "json":
+			if !a.jsonEnabled {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			a.subJsons(c)
+		case "clash":
+			if !a.clashEnabled {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			a.subClashs(c)
+		default:
+			c.String(http.StatusBadRequest, "Unsupported subscription format")
+		}
 	}
 }
 

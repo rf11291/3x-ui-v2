@@ -709,6 +709,17 @@ class ArrayUtils {
 }
 
 class URLBuilder {
+    static withSubscriptionFormat(link, format) {
+        const hashIndex = link.indexOf('#');
+        const fragment = hashIndex < 0 ? '' : link.slice(hashIndex);
+        const withoutFragment = hashIndex < 0 ? link : link.slice(0, hashIndex);
+        const queryIndex = withoutFragment.indexOf('?');
+        const base = queryIndex < 0 ? withoutFragment : withoutFragment.slice(0, queryIndex);
+        const query = new URLSearchParams(queryIndex < 0 ? '' : withoutFragment.slice(queryIndex + 1));
+        query.set('format', format);
+        return `${base}?${query}${fragment}`;
+    }
+
     static buildURL({ host, port, isTLS, base, path }) {
         if (!host || host.length === 0) host = window.location.hostname;
         if (!port || port.length === 0) port = window.location.port;

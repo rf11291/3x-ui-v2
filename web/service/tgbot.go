@@ -2414,7 +2414,7 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 		subJsonURI += "/"
 	}
 	subURL := subURI + client.SubID
-	subJsonURL := subJsonURI + client.SubID
+	subJsonURL := SubscriptionURLWithFormat(subJsonURI+client.SubID, "json")
 
 	if !subJsonEnable {
 		subJsonURL = ""

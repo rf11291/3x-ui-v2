@@ -17,6 +17,19 @@ type SubscriptionLinkOptions struct {
 	KeepPath   bool
 }
 
+// SubscriptionURLWithFormat keeps format selection independent of the public
+// path, which may be shared by all formats after a domain/path override.
+func SubscriptionURLWithFormat(link, format string) string {
+	u, err := url.Parse(link)
+	if err != nil || link == "" {
+		return link
+	}
+	query := u.Query()
+	query.Set("format", format)
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
 func (s *SettingService) GetSubscriptionLinkOptions() (SubscriptionLinkOptions, error) {
 	var options SubscriptionLinkOptions
 	var err error

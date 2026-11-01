@@ -88,7 +88,7 @@ func TestBotSubscriptionLinksUsePublicAddress(t *testing.T) {
 	}
 	bot := Tgbot{}
 	a, b, err := bot.buildSubscriptionURLs("test@example.test")
-	if err != nil || a != "https://public.example/sub/test-id" || b != "https://public.example/json/test-id" {
+	if err != nil || a != "https://public.example/sub/test-id" || b != "https://public.example/json/test-id?format=json" {
 		t.Fatalf("unexpected bot links: %q, %q, %v", a, b, err)
 	}
 	settings.SubURI = "http://origin.example:2096/custom//"
@@ -97,10 +97,17 @@ func TestBotSubscriptionLinksUsePublicAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b, err = bot.buildSubscriptionURLs("test@example.test")
-	if err != nil || a != "https://public.example/custom//test-id" || b != "https://public.example/json//test-id" {
+	if err != nil || a != "https://public.example/custom//test-id" || b != "https://public.example/json//test-id?format=json" {
 		t.Fatalf("preserving paths must retain trailing slashes: %q, %q, %v", a, b, err)
 	}
 	settings.SubLinkKeepPath = false
+	if err := s.UpdateAllSetting(settings); err != nil {
+		t.Fatal(err)
+	}
+	a, b, err = bot.buildSubscriptionURLs("test@example.test")
+	if err != nil || a != "https://public.example/links/test-id" || b != "https://public.example/links/test-id?format=json" {
+		t.Fatalf("bot formats must remain distinct on a shared path: %q, %q, %v", a, b, err)
+	}
 	settings.SubJsonEnable = false
 	if err := s.UpdateAllSetting(settings); err != nil {
 		t.Fatal(err)

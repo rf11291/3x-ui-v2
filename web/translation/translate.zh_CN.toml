@@ -471,7 +471,7 @@
 "subLinkKeepPort" = "保留原端口"
 "subLinkKeepPortDesc" = "关闭后使用上方地址中的端口，未填写时省略端口。"
 "subLinkKeepPath" = "保留原路径"
-"subLinkKeepPathDesc" = "关闭后所有订阅格式使用上方地址中的路径（未填写时使用根路径），再拼接订阅 ID。请确保路径与反向代理配置一致。"
+"subLinkKeepPathDesc" = "关闭后使用上方地址中的路径（未填写时使用根路径），再拼接订阅 ID。JSON 和 Clash 链接会附带格式参数；反向代理需将该路径及查询参数转发到订阅服务。"
 "subDomainDesc" = "订阅服务监听的域名（留空表示监听所有域名和 IP）"
 "subUpdates" = "更新间隔"
 "subUpdatesDesc" = "客户端应用中订阅 URL 的更新间隔（单位：小时）"

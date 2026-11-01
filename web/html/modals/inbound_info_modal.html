@@ -685,7 +685,7 @@
       return app.subSettings.subURI + subID;
     },
     genSubJsonLink(subID) {
-      return app.subSettings.subJsonURI + subID;
+      return URLBuilder.withSubscriptionFormat(app.subSettings.subJsonURI + subID, 'json');
     }
   };
   const infoModalApp = new Vue({

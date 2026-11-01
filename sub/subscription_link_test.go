@@ -49,8 +49,9 @@ func TestSubscriptionLinkSettingsRoundTrip(t *testing.T) {
 		subService := SubService{}
 		a, b, c := subService.BuildURLs("http", "127.0.0.1:2096", "/sub/", "/json/", "/clash/", "synthetic-id")
 		for i, got := range []string{a, b, c} {
-			if got != want[i]+"synthetic-id" {
-				t.Errorf("subscription format %d = %q, want %q", i, got, want[i]+"synthetic-id")
+			wantURL := want[i] + "synthetic-id" + [3]string{"", "?format=json", "?format=clash"}[i]
+			if got != wantURL {
+				t.Errorf("subscription format %d = %q, want %q", i, got, wantURL)
 			}
 		}
 		if a, b, c := subService.BuildURLs("http", "localhost", "/sub/", "/json/", "/clash/", ""); a != "" || b != "" || c != "" {
