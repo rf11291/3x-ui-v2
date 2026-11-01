@@ -1,10 +1,8 @@
 package xray
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"strings"
 )
 
@@ -36,29 +34,6 @@ func NormalizeShadowsocksPassword(method, password string) string {
 		}
 	}
 	return strings.Join(keys, ":")
-}
-
-// normalizeShadowsocksJSON accepts either a full config or a single inbound.
-// Decode into a fresh tree so runtime compatibility never rewrites stored data.
-func normalizeShadowsocksJSON(data []byte) ([]byte, error) {
-	var root map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&root); err != nil {
-		return nil, err
-	}
-	changed := normalizeShadowsocksDetour(root)
-	for _, field := range []string{"inbounds", "outbounds"} {
-		detours, _ := root[field].([]any)
-		for _, item := range detours {
-			detour, _ := item.(map[string]any)
-			changed = normalizeShadowsocksDetour(detour) || changed
-		}
-	}
-	if !changed {
-		return data, nil
-	}
-	return json.Marshal(root)
 }
 
 func normalizeShadowsocksDetour(detour map[string]any) bool {

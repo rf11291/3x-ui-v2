@@ -81,6 +81,18 @@ class PromiseUtil {
 }
 
 class RandomUtil {
+    static randomVisionSeed() {
+        const threshold = Math.floor(Math.random() * 1000);
+        // Xray subtracts content length from the base. Keep padding nonnegative
+        // and both random ranges positive, including when Math.random() is zero.
+        return [
+            threshold,
+            1 + Math.floor(Math.random() * 1000),
+            threshold + Math.floor(Math.random() * 1000),
+            1 + Math.floor(Math.random() * 1000),
+        ];
+    }
+
     static getSeq({ type = "default", hasNumbers = true, hasLowercase = true, hasUppercase = true } = {}) {
         let seq = '';
 

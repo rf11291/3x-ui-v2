@@ -246,9 +246,12 @@ func TestCoreAPIAndProxy(t *testing.T) {
 	})
 
 	t.Run("reality", func(t *testing.T) {
-		target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "xray-compat-ok")
+		}))
 		target.Config.ErrorLog = log.New(io.Discard, "", 0)
 		target.TLS = &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}}
+		target.EnableHTTP2 = true
 		target.StartTLS()
 		t.Cleanup(target.Close)
 		key, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -262,6 +265,40 @@ func TestCoreAPIAndProxy(t *testing.T) {
 		addInbound(inbound)
 		outbound := map[string]any{"protocol": "vless", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": port, "users": []any{map[string]any{"id": id, "encryption": "none"}}}}}, "streamSettings": map[string]any{"network": "tcp", "security": "reality", "realitySettings": map[string]any{"serverName": "example.invalid", "fingerprint": "chrome", "publicKey": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), "shortId": "abcd"}}}
 		checkProxy(t, binary, outbound, origin.URL)
+		t.Run("vision-padding", func(t *testing.T) {
+			if err := api.DelInbound("test-reality"); err != nil {
+				t.Fatal(err)
+			}
+			// A legacy seed that produces negative padding for every nonempty
+			// TLS record. AddInbound must repair it before sending it to Xray.
+			inbound["settings"] = map[string]any{"decryption": "none", "testseed": []int{8000, 1, 0, 256},
+				"clients": []any{map[string]any{"id": id, "email": email, "flow": "xtls-rprx-vision"}}}
+			addInbound(inbound)
+			outbound["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)["flow"] = "xtls-rprx-vision"
+			proxyPort := loopbackPort(t)
+			startCore(t, binary, map[string]any{"log": map[string]any{"loglevel": "warning"},
+				"inbounds":  []any{map[string]any{"listen": "127.0.0.1", "port": proxyPort, "protocol": "socks", "settings": map[string]any{"auth": "noauth"}}},
+				"outbounds": []any{outbound}})
+			waitTCP(t, proxyPort)
+			proxyURL, _ := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", proxyPort))
+			transport := target.Client().Transport.(*http.Transport).Clone()
+			transport.Proxy = http.ProxyURL(proxyURL)
+			transport.DisableKeepAlives = true
+			transport.ForceAttemptHTTP2 = true
+			defer transport.CloseIdleConnections()
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+			for range 12 {
+				resp, err := client.Get(target.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if err != nil || resp.ProtoMajor != 2 || string(body) != "xray-compat-ok" {
+					t.Fatalf("Vision HTTPS transfer failed: %v", err)
+				}
+			}
+		})
 		if err := api.DelInbound("test-reality"); err != nil {
 			t.Fatal(err)
 		}

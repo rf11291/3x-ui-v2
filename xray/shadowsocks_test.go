@@ -49,14 +49,14 @@ func TestNormalizeShadowsocksConfigShapes(t *testing.T) {
 	} {
 		raw := `{"protocol":"shadowsocks","settings":` + strings.ReplaceAll(settings, "KEY", legacyKey) + `}`
 		for _, input := range []string{raw, `{"inbounds":[` + raw + `],"outbounds":[` + raw + `]}`} {
-			data, err := normalizeShadowsocksJSON([]byte(input))
+			data, err := normalizeConfigJSON([]byte(input))
 			if err != nil || strings.Contains(string(data), legacyKey) || !strings.Contains(string(data), effectiveKey) {
 				t.Fatalf("normalization failed: %v", err)
 			}
 		}
 	}
 	other := `{"protocol":"trojan","settings":{"method":"2022-blake3-aes-256-gcm","password":"` + legacyKey + `"}}`
-	data, err := normalizeShadowsocksJSON([]byte(other))
+	data, err := normalizeConfigJSON([]byte(other))
 	if err != nil || string(data) != other {
 		t.Fatal("non-Shadowsocks configuration changed")
 	}

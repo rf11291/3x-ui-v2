@@ -66,6 +66,26 @@ fingerprint/target incompatibility can prevent a handshake despite a valid
 configuration. Keep the generator faithful to explicit fingerprint settings;
 repair incompatible deployment settings separately after a connection test.
 
+## Vision padding seeds
+
+The old Rand button generated four independent values, including zero random
+ranges and a padding base smaller than the content threshold. These settings
+pass Xray's configuration preflight but can panic `XtlsPadding` during TLS
+traffic. A running panel is not sufficient evidence of a healthy core: its
+monitor can restart the child process after such a crash.
+
+[`xray/vision.go`](../../xray/vision.go) replaces unsafe seeds with Xray's
+`[900,500,900,256]` defaults at the runtime configuration and dynamic API
+boundaries. It covers inbound/outbound defaults and per-user overrides while
+preserving safe custom seeds, inheritance and stored configuration. Both random
+ranges must be positive; the long-padding base must cover every content length
+below the threshold, and the signed 32-bit arithmetic must not overflow.
+The UI random generator now satisfies these constraints too.
+
+This does not disable Vision or splice. Isolated tests reproduced the crash with
+splice disabled and eliminated it by correcting the seed alone. Revisit this
+guard if upstream adds equivalent validation or changes the padding formula.
+
 ## Verification and scope
 
 The release checks are `gofmt`, `go vet ./...`, staticcheck, and
@@ -75,7 +95,8 @@ executable to enable the integration tests; optionally set
 
 Tests cover key derivation and idempotence, subscription consistency, upgrade
 failure/rollback paths, VLESS traffic and counters, SS2022 dynamic users and
-encrypted transfer, and a REALITY handshake against a local TLS 1.3 target.
+encrypted transfer, and REALITY/Vision HTTP/2 transfers against a local TLS 1.3
+target, including a legacy seed that otherwise crashes the core.
 Only loopback listeners and synthetic credentials are used. Current deployed
 configuration also passes 26.10.31 preflight after runtime normalization.
 

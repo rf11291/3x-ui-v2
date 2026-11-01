@@ -90,13 +90,7 @@
             ) {
                 inModal.inbound.settings.testseed = [900, 500, 900, 256].slice();
             }
-            // Create new array with random values
-            inModal.inbound.settings.testseed = [
-                Math.floor(Math.random() * 1000),
-                Math.floor(Math.random() * 1000),
-                Math.floor(Math.random() * 1000),
-                Math.floor(Math.random() * 1000),
-            ];
+            inModal.inbound.settings.testseed = RandomUtil.randomVisionSeed();
         },
         resetTestseed() {
             // Use inModal.inbound explicitly to ensure correct context
@@ -353,12 +347,7 @@
             },
             setRandomTestseed() {
                 // Create new array with random values and use Vue.set for reactivity
-                const newSeed = [
-                    Math.floor(Math.random() * 1000),
-                    Math.floor(Math.random() * 1000),
-                    Math.floor(Math.random() * 1000),
-                    Math.floor(Math.random() * 1000),
-                ];
+                const newSeed = RandomUtil.randomVisionSeed();
                 this.$set(this.inbound.settings, "testseed", newSeed);
             },
             resetTestseed() {

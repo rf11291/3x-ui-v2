@@ -34,7 +34,7 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return normalizeShadowsocksJSON(data)
+	return normalizeConfigJSON(data)
 }
 
 // Equals compares two Config instances for deep equality.

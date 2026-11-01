@@ -376,7 +376,7 @@
                   :style="{ width: '100%' }" placeholder="900" addon-before="[0]"></a-input-number>
               </a-col>
               <a-col :span="6">
-                <a-input-number v-model.number="outbound.settings.testseed[1]" :min="0" :max="9999"
+                <a-input-number v-model.number="outbound.settings.testseed[1]" :min="1" :max="9999"
                   :style="{ width: '100%' }" placeholder="500" addon-before="[1]"></a-input-number>
               </a-col>
               <a-col :span="6">
@@ -384,7 +384,7 @@
                   :style="{ width: '100%' }" placeholder="900" addon-before="[2]"></a-input-number>
               </a-col>
               <a-col :span="6">
-                <a-input-number v-model.number="outbound.settings.testseed[3]" :min="0" :max="9999"
+                <a-input-number v-model.number="outbound.settings.testseed[3]" :min="1" :max="9999"
                   :style="{ width: '100%' }" placeholder="256" addon-before="[3]"></a-input-number>
               </a-col>
             </a-row>
