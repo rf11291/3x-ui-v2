@@ -63,6 +63,10 @@ var defaultValueMap = map[string]string{
 	"subPort":                     "2096",
 	"subPath":                     "/sub/",
 	"subDomain":                   "",
+	"subLinkDomain":               "",
+	"subLinkKeepScheme":           "true",
+	"subLinkKeepPort":             "true",
+	"subLinkKeepPath":             "true",
 	"subCertFile":                 "",
 	"subKeyFile":                  "",
 	"subUpdates":                  "12",
@@ -863,5 +867,12 @@ func (s *SettingService) GetDefaultSettings(host string) (any, error) {
 		}
 	}
 
+	linkOptions, err := s.GetSubscriptionLinkOptions()
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"subURI", "subJsonURI", "subClashURI"} {
+		result[key] = linkOptions.Apply(result[key].(string))
+	}
 	return result, nil
 }

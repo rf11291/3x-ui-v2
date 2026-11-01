@@ -2,6 +2,11 @@ name: Release 3X-UI
 
 on:
   workflow_dispatch:
+    inputs:
+      full_build:
+        description: Build all Linux architectures and Windows (default is Linux amd64 only)
+        type: boolean
+        default: false
   push:
     branches:
       - "**"
@@ -67,18 +72,12 @@ jobs:
 
   build:
     needs: analyze
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
     strategy:
       matrix:
-        platform:
-          - amd64
-          - arm64
-          - armv7
-          - armv6
-          - 386
-          - armv5
-          - s390x
+        platform: ${{ fromJSON(inputs.full_build && '["amd64","arm64","armv7","armv6","386","armv5","s390x"]' || '["amd64"]') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -200,6 +199,7 @@ jobs:
   build-windows:
     name: Build for Windows
     needs: analyze
+    if: github.event_name == 'workflow_dispatch' && inputs.full_build
     permissions:
       contents: write
     strategy:

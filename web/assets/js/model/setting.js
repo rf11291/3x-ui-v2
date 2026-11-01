@@ -41,6 +41,10 @@ class AllSetting {
         this.subClashEnable = true;
         this.subClashPath = "/clash/";
         this.subDomain = "";
+        this.subLinkDomain = "";
+        this.subLinkKeepScheme = true;
+        this.subLinkKeepPort = true;
+        this.subLinkKeepPath = true;
         this.externalTrafficInformEnable = false;
         this.externalTrafficInformURI = "";
         this.restartXrayOnClientDisable = true;

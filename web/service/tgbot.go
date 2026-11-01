@@ -2395,28 +2395,18 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 		subJsonPath = subJsonPath + "/"
 	}
 
-	var subURL string
-	var subJsonURL string
-
-	// If pre-configured URIs are available, use them directly
-	if subURI != "" {
-		if !strings.HasSuffix(subURI, "/") {
-			subURI = subURI + "/"
-		}
-		subURL = fmt.Sprintf("%s%s", subURI, client.SubID)
-	} else {
-		subURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subPath, client.SubID)
+	if subURI == "" {
+		subURI = fmt.Sprintf("%s://%s%s", scheme, host, subPath)
 	}
-
-	if subJsonURI != "" {
-		if !strings.HasSuffix(subJsonURI, "/") {
-			subJsonURI = subJsonURI + "/"
-		}
-		subJsonURL = fmt.Sprintf("%s%s", subJsonURI, client.SubID)
-	} else {
-
-		subJsonURL = fmt.Sprintf("%s://%s%s%s", scheme, host, subJsonPath, client.SubID)
+	if subJsonURI == "" {
+		subJsonURI = fmt.Sprintf("%s://%s%s", scheme, host, subJsonPath)
 	}
+	linkOptions, err := t.settingService.GetSubscriptionLinkOptions()
+	if err != nil {
+		return "", "", err
+	}
+	subURL := strings.TrimRight(linkOptions.Apply(subURI), "/") + "/" + client.SubID
+	subJsonURL := strings.TrimRight(linkOptions.Apply(subJsonURI), "/") + "/" + client.SubID
 
 	if !subJsonEnable {
 		subJsonURL = ""

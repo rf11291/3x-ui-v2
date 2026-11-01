@@ -54,18 +54,22 @@ type AllSetting struct {
 	TwoFactorToken  string `json:"twoFactorToken" form:"twoFactorToken"`   // Two-factor authentication token
 
 	// Subscription server settings
-	SubEnable                   bool   `json:"subEnable" form:"subEnable"`                                     // Enable subscription server
-	SubJsonEnable               bool   `json:"subJsonEnable" form:"subJsonEnable"`                             // Enable JSON subscription endpoint
-	SubTitle                    string `json:"subTitle" form:"subTitle"`                                       // Subscription title
-	SubSupportUrl               string `json:"subSupportUrl" form:"subSupportUrl"`                             // Subscription support URL
-	SubProfileUrl               string `json:"subProfileUrl" form:"subProfileUrl"`                             // Subscription profile URL
-	SubAnnounce                 string `json:"subAnnounce" form:"subAnnounce"`                                 // Subscription announce
-	SubEnableRouting            bool   `json:"subEnableRouting" form:"subEnableRouting"`                       // Enable routing for subscription
-	SubRoutingRules             string `json:"subRoutingRules" form:"subRoutingRules"`                         // Subscription global routing rules (Only for Happ)
-	SubListen                   string `json:"subListen" form:"subListen"`                                     // Subscription server listen IP
-	SubPort                     int    `json:"subPort" form:"subPort"`                                         // Subscription server port
-	SubPath                     string `json:"subPath" form:"subPath"`                                         // Base path for subscription URLs
-	SubDomain                   string `json:"subDomain" form:"subDomain"`                                     // Domain for subscription server validation
+	SubEnable                   bool   `json:"subEnable" form:"subEnable"`               // Enable subscription server
+	SubJsonEnable               bool   `json:"subJsonEnable" form:"subJsonEnable"`       // Enable JSON subscription endpoint
+	SubTitle                    string `json:"subTitle" form:"subTitle"`                 // Subscription title
+	SubSupportUrl               string `json:"subSupportUrl" form:"subSupportUrl"`       // Subscription support URL
+	SubProfileUrl               string `json:"subProfileUrl" form:"subProfileUrl"`       // Subscription profile URL
+	SubAnnounce                 string `json:"subAnnounce" form:"subAnnounce"`           // Subscription announce
+	SubEnableRouting            bool   `json:"subEnableRouting" form:"subEnableRouting"` // Enable routing for subscription
+	SubRoutingRules             string `json:"subRoutingRules" form:"subRoutingRules"`   // Subscription global routing rules (Only for Happ)
+	SubListen                   string `json:"subListen" form:"subListen"`               // Subscription server listen IP
+	SubPort                     int    `json:"subPort" form:"subPort"`                   // Subscription server port
+	SubPath                     string `json:"subPath" form:"subPath"`                   // Base path for subscription URLs
+	SubDomain                   string `json:"subDomain" form:"subDomain"`               // Domain for subscription server validation
+	SubLinkDomain               string `json:"subLinkDomain" form:"subLinkDomain"`       // Public address for generated subscription links
+	SubLinkKeepScheme           bool   `json:"subLinkKeepScheme" form:"subLinkKeepScheme"`
+	SubLinkKeepPort             bool   `json:"subLinkKeepPort" form:"subLinkKeepPort"`
+	SubLinkKeepPath             bool   `json:"subLinkKeepPath" form:"subLinkKeepPath"`
 	SubCertFile                 string `json:"subCertFile" form:"subCertFile"`                                 // SSL certificate file for subscription server
 	SubKeyFile                  string `json:"subKeyFile" form:"subKeyFile"`                                   // SSL private key file for subscription server
 	SubUpdates                  int    `json:"subUpdates" form:"subUpdates"`                                   // Subscription update interval in minutes
@@ -112,6 +116,15 @@ type AllSetting struct {
 
 // CheckValid validates all settings in the AllSetting struct, checking IP addresses, ports, SSL certificates, and other configuration values.
 func (s *AllSetting) CheckValid() error {
+	linkAddress, err := ParseSubscriptionLinkAddress(s.SubLinkDomain)
+	if err != nil {
+		return err
+	}
+	s.SubLinkDomain = ""
+	if linkAddress != nil {
+		s.SubLinkDomain = linkAddress.String()
+	}
+
 	if s.WebListen != "" {
 		ip := net.ParseIP(s.WebListen)
 		if ip == nil {
@@ -179,7 +192,7 @@ func (s *AllSetting) CheckValid() error {
 		s.SubClashPath += "/"
 	}
 
-	_, err := time.LoadLocation(s.TimeLocation)
+	_, err = time.LoadLocation(s.TimeLocation)
 	if err != nil {
 		return common.NewError("time location not exist:", s.TimeLocation)
 	}

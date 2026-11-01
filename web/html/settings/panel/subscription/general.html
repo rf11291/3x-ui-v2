@@ -42,6 +42,39 @@
             </template>
         </a-setting-list-item>
         <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.subLinkDomain"}}</template>
+            <template #description>{{ i18n "pages.settings.subLinkDomainDesc"}}</template>
+            <template #control>
+                <a-input id="sub-link-domain" type="text" v-model="allSetting.subLinkDomain"
+                    aria-label='{{ i18n "pages.settings.subLinkDomain"}}'
+                    placeholder="sub.example.com / https://sub.example.com:8443/sub/"></a-input>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.subLinkKeepScheme"}}</template>
+            <template #description>{{ i18n "pages.settings.subLinkKeepSchemeDesc"}}</template>
+            <template #control>
+                <a-switch v-model="allSetting.subLinkKeepScheme" :disabled="!allSetting.subLinkDomain.trim()"
+                    aria-label='{{ i18n "pages.settings.subLinkKeepScheme"}}'></a-switch>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.subLinkKeepPort"}}</template>
+            <template #description>{{ i18n "pages.settings.subLinkKeepPortDesc"}}</template>
+            <template #control>
+                <a-switch v-model="allSetting.subLinkKeepPort" :disabled="!allSetting.subLinkDomain.trim()"
+                    aria-label='{{ i18n "pages.settings.subLinkKeepPort"}}'></a-switch>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
+            <template #title>{{ i18n "pages.settings.subLinkKeepPath"}}</template>
+            <template #description>{{ i18n "pages.settings.subLinkKeepPathDesc"}}</template>
+            <template #control>
+                <a-switch v-model="allSetting.subLinkKeepPath" :disabled="!allSetting.subLinkDomain.trim()"
+                    aria-label='{{ i18n "pages.settings.subLinkKeepPath"}}'></a-switch>
+            </template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
             <template #title>{{ i18n "pages.settings.subPort"}}</template>
             <template #description>{{ i18n
                 "pages.settings.subPortDesc"}}</template>
