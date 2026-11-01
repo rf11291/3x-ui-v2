@@ -91,6 +91,15 @@ func TestBotSubscriptionLinksUsePublicAddress(t *testing.T) {
 	if err != nil || a != "https://public.example/sub/test-id" || b != "https://public.example/json/test-id" {
 		t.Fatalf("unexpected bot links: %q, %q, %v", a, b, err)
 	}
+	settings.SubURI = "http://origin.example:2096/custom//"
+	settings.SubJsonURI = "http://origin.example:2096/json//"
+	if err := s.UpdateAllSetting(settings); err != nil {
+		t.Fatal(err)
+	}
+	a, b, err = bot.buildSubscriptionURLs("test@example.test")
+	if err != nil || a != "https://public.example/custom//test-id" || b != "https://public.example/json//test-id" {
+		t.Fatalf("preserving paths must retain trailing slashes: %q, %q, %v", a, b, err)
+	}
 	settings.SubLinkKeepPath = false
 	settings.SubJsonEnable = false
 	if err := s.UpdateAllSetting(settings); err != nil {

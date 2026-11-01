@@ -2405,8 +2405,16 @@ func (t *Tgbot) buildSubscriptionURLs(email string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	subURL := strings.TrimRight(linkOptions.Apply(subURI), "/") + "/" + client.SubID
-	subJsonURL := strings.TrimRight(linkOptions.Apply(subJsonURI), "/") + "/" + client.SubID
+	subURI = linkOptions.Apply(subURI)
+	subJsonURI = linkOptions.Apply(subJsonURI)
+	if !strings.HasSuffix(subURI, "/") {
+		subURI += "/"
+	}
+	if !strings.HasSuffix(subJsonURI, "/") {
+		subJsonURI += "/"
+	}
+	subURL := subURI + client.SubID
+	subJsonURL := subJsonURI + client.SubID
 
 	if !subJsonEnable {
 		subJsonURL = ""
