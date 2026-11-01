@@ -15,6 +15,8 @@ on:
       - "**.go"
       - "go.mod"
       - "go.sum"
+      - "config/**"
+      - ".github/workflows/release.yml"
       - "x-ui.service.debian"
       - "x-ui.service.arch"
       - "x-ui.service.rhel"
@@ -56,7 +58,12 @@ jobs:
           install-go: false
 
       - name: Run tests
-        run: go test -race -shuffle=on ./...
+        run: |
+          XRAY_VERSION=$(cat config/xray-version)
+          mkdir -p "$RUNNER_TEMP/xray-test"
+          curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip" -o "$RUNNER_TEMP/xray-test/core.zip"
+          unzip -q "$RUNNER_TEMP/xray-test/core.zip" -d "$RUNNER_TEMP/xray-test"
+          XRAY_TEST_BINARY="$RUNNER_TEMP/xray-test/xray" go test -race -shuffle=on ./...
 
   build:
     needs: analyze
@@ -85,6 +92,7 @@ jobs:
 
       - name: Build 3X-UI
         run: |
+          XRAY_VERSION=$(cat config/xray-version)
           export CGO_ENABLED=1
           export GOOS=linux
           export GOARCH=${{ matrix.platform }}
@@ -126,7 +134,7 @@ jobs:
           cd x-ui/bin
 
           # Download dependencies
-          Xray_URL="https://github.com/XTLS/Xray-core/releases/download/v26.4.25/"
+          Xray_URL="https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/"
           if [ "${{ matrix.platform }}" == "amd64" ]; then
             wget -q ${Xray_URL}Xray-linux-64.zip
             unzip Xray-linux-64.zip
@@ -238,13 +246,14 @@ jobs:
       - name: Copy and download resources
         shell: pwsh
         run: |
+          $Xray_VERSION = (Get-Content config/xray-version).Trim()
           mkdir x-ui
           Copy-Item xui-release.exe x-ui\x-ui.exe
           mkdir x-ui\bin
           cd x-ui\bin
 
           # Download Xray for Windows
-          $Xray_URL = "https://github.com/XTLS/Xray-core/releases/download/v26.4.25/"
+          $Xray_URL = "https://github.com/XTLS/Xray-core/releases/download/v${Xray_VERSION}/"
           Invoke-WebRequest -Uri "${Xray_URL}Xray-windows-64.zip" -OutFile "Xray-windows-64.zip"
           Expand-Archive -Path "Xray-windows-64.zip" -DestinationPath .
           Remove-Item "Xray-windows-64.zip"

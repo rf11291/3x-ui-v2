@@ -390,6 +390,7 @@ func (s *SubJsonService) genServer(inbound *model.Inbound, streamSettings json_u
 				serverData[0].Password = fmt.Sprintf("%s:%s", serverPassword, client.Password)
 			}
 		}
+		serverData[0].Password = xray.NormalizeShadowsocksPassword(method, serverData[0].Password)
 	}
 
 	outbound.Protocol = string(inbound.Protocol)

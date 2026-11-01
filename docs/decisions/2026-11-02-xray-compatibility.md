@@ -1,0 +1,63 @@
+# Xray 26.10.31 compatibility
+
+Status: implemented
+
+## Version contract
+
+Release archives, Docker images and the real-core CI tests read
+[`config/xray-version`](../../config/xray-version). The Go dependency is pinned
+to the same upstream commit, `a4a3dff5b20c2faae567b742c172c7b95e75c083`.
+Upstream's `v26.10.31` tag is incompatible with its unversioned Go module path
+and has no matching `v1.261031.0` tag, so Go resolves the commit to
+`v1.260327.1-0.20261031132019-a4a3dff5b20c`. It requires Go 1.27.
+
+## Legacy Shadowsocks 2022 keys
+
+The old sing-shadowsocks implementation accepted base64 keys longer than the
+cipher's key length, deriving `SHA256(decodedKey)[:keyLength]`. Xray 26.10.31
+requires an exact length. Simply truncating the original key changes the secret.
+
+[`xray/shadowsocks.go`](../../xray/shadowsocks.go) applies the legacy derivation
+when generating runtime configurations, dynamic API requests and subscriptions.
+AES-128 uses 16 bytes; AES-256 and ChaCha20 use 32. AES identity chains normalize
+each component independently. Exact keys, ordinary Shadowsocks passwords and
+invalid inputs remain unchanged; Xray remains responsible for validation.
+Database values remain intact, so older cores can still use the same settings.
+This boundary also prevents generated subscription keys diverging from the server.
+
+Dynamic SS2022 users use the `shadowsocks_2022.Account` protobuf, with the email
+on `protocol.User`. Sending `ServerConfig` as a user account is invalid.
+
+## Updating the external core
+
+[`web/service/xray_update.go`](../../web/service/xray_update.go) downloads to a
+private staging directory on the binary's filesystem, checks HTTP status, extracts
+only the executable, and runs `xray run -test` before stopping the current core.
+Preflight uses the active asset directory and a private temporary config; it does
+not overwrite `config.json` or return Xray's potentially secret-bearing output.
+
+Process shutdown waits for exit, allowing reliable file replacement on Windows
+and releasing listeners before restart. The old binary is retained until the new
+core answers the stats API. Startup failure restores the old binary and generated
+configuration. A manually stopped core remains stopped. Filesystem rollback
+failure retains the recovery binary and reports its location. Configurations with
+no API inbound can only be checked for early process exit.
+
+## Verification and scope
+
+The release checks are `gofmt`, `go vet ./...`, staticcheck, and
+`go test -race -shuffle=on ./...`. Set `XRAY_TEST_BINARY` to an official 26.10.31
+executable to enable the integration tests; optionally set
+`XRAY_LEGACY_TEST_BINARY` to 26.4.25 for the old-client key compatibility check.
+
+Tests cover key derivation and idempotence, subscription consistency, upgrade
+failure/rollback paths, VLESS traffic and counters, SS2022 dynamic users and
+encrypted transfer, and a REALITY handshake against a local TLS 1.3 target.
+Only loopback listeners and synthetic credentials are used. Current deployed
+configuration also passes 26.10.31 preflight after runtime normalization.
+
+Remote provider connectivity and the user's deployed REALITY clients are not
+covered by these tests. Upstream MPTCP, Freedom final rules and TLS/REALITY
+validation defaults remain in force. MASQUE/XDRIVE UI controls are outside this
+compatibility release. Revisit the normalizer when legacy inputs are no longer
+supported or upstream changes its key semantics.

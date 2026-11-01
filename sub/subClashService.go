@@ -217,6 +217,7 @@ func (s *SubClashService) buildProxy(inbound *model.Inbound, client model.Client
 				proxy["password"] = fmt.Sprintf("%s:%s", serverPassword, client.Password)
 			}
 		}
+		proxy["password"] = xray.NormalizeShadowsocksPassword(method, proxy["password"].(string))
 	default:
 		return nil
 	}

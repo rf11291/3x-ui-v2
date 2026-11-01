@@ -365,9 +365,11 @@ func (s *SubService) genShadowsocksLink(inbound *model.Inbound, email string) st
 		applyShareTLSParams(stream, params)
 	}
 
-	encPart := fmt.Sprintf("%s:%s", method, clients[clientIndex].Password)
+	password := xray.NormalizeShadowsocksPassword(method, clients[clientIndex].Password)
+	inboundPassword = xray.NormalizeShadowsocksPassword(method, inboundPassword)
+	encPart := fmt.Sprintf("%s:%s", method, password)
 	if method[0] == '2' {
-		encPart = fmt.Sprintf("%s:%s:%s", method, inboundPassword, clients[clientIndex].Password)
+		encPart = fmt.Sprintf("%s:%s:%s", method, inboundPassword, password)
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]any)
