@@ -197,7 +197,7 @@ func (s *SubClashService) buildProxy(inbound *model.Inbound, client model.Client
 		var inboundSettings map[string]any
 		json.Unmarshal([]byte(inbound.Settings), &inboundSettings)
 		if encryption, ok := inboundSettings["encryption"].(string); ok && encryption != "" {
-			proxy["packet-encoding"] = encryption
+			proxy["encryption"] = encryption
 		}
 	case model.Trojan:
 		proxy["type"] = "trojan"
@@ -391,7 +391,9 @@ func (s *SubClashService) applySecurity(proxy map[string]any, security string, s
 		if serverName, ok := realitySettings["serverName"].(string); ok && serverName != "" {
 			proxy["servername"] = serverName
 		}
-		realityOpts := map[string]any{}
+		// Mihomo otherwise strips hybrid key shares for legacy REALITY servers.
+		// The bundled Xray core supports X25519MLKEM768.
+		realityOpts := map[string]any{"support-x25519mlkem768": true}
 		if publicKey, ok := realitySettings["publicKey"].(string); ok && publicKey != "" {
 			realityOpts["public-key"] = publicKey
 		}

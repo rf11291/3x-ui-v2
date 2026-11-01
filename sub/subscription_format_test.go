@@ -18,7 +18,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 )
 
-func TestSubscriptionFormatsAfterPathRewrite(t *testing.T) {
+func subscriptionTestRouter(t *testing.T) (*gin.Engine, *SUBController) {
+	t.Helper()
 	binDir := t.TempDir()
 	t.Setenv("XUI_BIN_FOLDER", binDir)
 	if err := os.WriteFile(filepath.Join(binDir, "config.json"), []byte(`{"log":{"access":"none"}}`), 0o600); err != nil {
@@ -40,7 +41,7 @@ func TestSubscriptionFormatsAfterPathRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	inbound := model.Inbound{
-		Enable: true, Protocol: model.VLESS, Listen: "127.0.0.1", Port: 443, Tag: "subscription-test",
+		Enable: true, Protocol: model.VLESS, Port: 36888, Tag: "subscription-test",
 		Settings:       `{"decryption":"none","clients":[{"id":"11111111-1111-4111-8111-111111111111","email":"test@example.test","subId":"test-id","enable":true}]}`,
 		StreamSettings: `{"network":"tcp","security":"none","tcpSettings":{"header":{"type":"none"}}}`,
 	}
@@ -51,6 +52,11 @@ func TestSubscriptionFormatsAfterPathRewrite(t *testing.T) {
 	router.SetHTMLTemplate(template.Must(template.New("subpage.html").Parse("<html>subscription info</html>")))
 	controller := NewSUBController(router.Group(""), "/sub/", "/json/", "/clash/",
 		true, true, true, false, "|ie", "12", "", "", "", "", "", "", "", "", false, "")
+	return router, controller
+}
+
+func TestSubscriptionFormatsAfterPathRewrite(t *testing.T) {
+	router, controller := subscriptionTestRouter(t)
 	standard, jsonLink, clashLink := controller.subService.BuildURLs("http", "origin.example:2096", "/sub/", "/json/", "/clash/", "test-id")
 	for _, tt := range []struct{ name, link, want string }{
 		{"standard", standard, "https://public.example/test-id"},

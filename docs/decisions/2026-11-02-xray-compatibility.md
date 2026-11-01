@@ -43,6 +43,29 @@ configuration. A manually stopped core remains stopped. Filesystem rollback
 failure retains the recovery binary and reports its location. Configurations with
 no API inbound can only be checked for early process exit.
 
+## Subscription clients
+
+Node addresses use the request's server host (or `X-Forwarded-Host` behind a
+proxy), never `X-Real-IP`, which identifies the visiting client. Panel share
+links and subscription endpoints use the same host resolver. Normal subscription
+generation keeps its fallback address local to each request to prevent concurrent
+requests from mixing node addresses. An explicit inbound/external-proxy address
+continues to take precedence where supported by the existing generators.
+
+Clash's VLESS `encryption` field carries the Xray encryption string;
+`packet-encoding` controls UDP framing and cannot substitute for encryption.
+REALITY entries advertise `support-x25519mlkem768: true` for the bundled core.
+Mihomo otherwise strips hybrid key shares for compatibility with old REALITY
+servers, which can make authentication fail against current TLS targets.
+Revisit this flag if support for older external cores becomes a requirement.
+
+YAML parsing alone does not verify these settings. Acceptance includes an HTTPS
+request through both an Xray client built from the ordinary subscription and
+Mihomo using the generated Clash proxy. Test the configured fingerprint too:
+fingerprint/target incompatibility can prevent a handshake despite a valid
+configuration. Keep the generator faithful to explicit fingerprint settings;
+repair incompatible deployment settings separately after a connection test.
+
 ## Verification and scope
 
 The release checks are `gofmt`, `go vet ./...`, staticcheck, and
