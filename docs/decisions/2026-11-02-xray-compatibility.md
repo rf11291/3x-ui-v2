@@ -59,9 +59,20 @@ Mihomo otherwise strips hybrid key shares for compatibility with old REALITY
 servers, which can make authentication fail against current TLS targets.
 Revisit this flag if support for older external cores becomes a requirement.
 
+Clash subscriptions are standalone profiles: loopback HTTP/SOCKS on port 7890,
+rule mode, and loopback DNS on port 1053 using redir-host and HTTPS resolvers.
+Normal DNS uses the PROXY group. IP bootstrap resolvers and separate, direct
+proxy-server resolvers avoid depending on a working proxy to resolve its own
+server. Local names and private IPv4 networks
+go direct; other traffic uses the existing selectable PROXY group. The profile
+does not require GeoIP/rule downloads, a controller API, or TUN privileges.
+GUI clients may override local ports and DNS with their application settings.
+
 YAML parsing alone does not verify these settings. Acceptance includes an HTTPS
 request through both an Xray client built from the ordinary subscription and
-Mihomo using the generated Clash proxy. Test the configured fingerprint too:
+Mihomo started with the complete, unmodified subscription, plus a query through
+its DNS listener. Testing an extracted node inside a replacement client config
+does not verify that the subscription itself is runnable. Test the fingerprint too:
 fingerprint/target incompatibility can prevent a handshake despite a valid
 configuration. Keep the generator faithful to explicit fingerprint settings;
 repair incompatible deployment settings separately after a connection test.

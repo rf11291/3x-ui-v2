@@ -19,9 +19,26 @@ type SubClashService struct {
 }
 
 type ClashConfig struct {
+	MixedPort   int              `yaml:"mixed-port"`
+	AllowLAN    bool             `yaml:"allow-lan"`
+	BindAddress string           `yaml:"bind-address"`
+	Mode        string           `yaml:"mode"`
+	LogLevel    string           `yaml:"log-level"`
+	IPv6        bool             `yaml:"ipv6"`
+	DNS         ClashDNSConfig   `yaml:"dns"`
 	Proxies     []map[string]any `yaml:"proxies"`
 	ProxyGroups []map[string]any `yaml:"proxy-groups"`
 	Rules       []string         `yaml:"rules"`
+}
+
+type ClashDNSConfig struct {
+	Enable                bool     `yaml:"enable"`
+	Listen                string   `yaml:"listen"`
+	IPv6                  bool     `yaml:"ipv6"`
+	EnhancedMode          string   `yaml:"enhanced-mode"`
+	DefaultNameserver     []string `yaml:"default-nameserver"`
+	Nameserver            []string `yaml:"nameserver"`
+	ProxyServerNameserver []string `yaml:"proxy-server-nameserver"`
 }
 
 func NewSubClashService(subService *SubService) *SubClashService {
@@ -97,13 +114,37 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 	proxyNames = append(proxyNames, "DIRECT")
 
 	config := ClashConfig{
+		MixedPort:   7890,
+		AllowLAN:    false,
+		BindAddress: "127.0.0.1",
+		Mode:        "rule",
+		LogLevel:    "info",
+		IPv6:        false,
+		DNS: ClashDNSConfig{
+			Enable:                true,
+			Listen:                "127.0.0.1:1053",
+			IPv6:                  false,
+			EnhancedMode:          "redir-host",
+			DefaultNameserver:     []string{"223.5.5.5", "119.29.29.29"},
+			Nameserver:            []string{"https://1.1.1.1/dns-query#PROXY", "https://8.8.8.8/dns-query#PROXY"},
+			ProxyServerNameserver: []string{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
+		},
 		Proxies: proxies,
 		ProxyGroups: []map[string]any{{
 			"name":    "PROXY",
 			"type":    "select",
 			"proxies": proxyNames,
 		}},
-		Rules: []string{"MATCH,PROXY"},
+		Rules: []string{
+			"DOMAIN,localhost,DIRECT",
+			"DOMAIN-SUFFIX,lan,DIRECT",
+			"DOMAIN-SUFFIX,local,DIRECT",
+			"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+			"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+			"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+			"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+			"MATCH,PROXY",
+		},
 	}
 
 	finalYAML, err := yaml.Marshal(config)
