@@ -1,8 +1,8 @@
 package controller
 
 import (
-	"fmt"
 	"net/http"
+	"strings"
 	"text/template"
 	"time"
 
@@ -23,6 +23,7 @@ type LoginForm struct {
 // IndexController handles the main index and login-related routes.
 type IndexController struct {
 	BaseController
+	limiter loginLimiter
 
 	settingService service.SettingService
 	userService    service.UserService
@@ -51,11 +52,14 @@ func (a *IndexController) index(c *gin.Context) {
 		c.Redirect(http.StatusTemporaryRedirect, "panel/")
 		return
 	}
-	html(c, "login.html", "pages.login.title", nil)
+	caption, compact := a.settingService.LoginStyle()
+	c.Header("Cache-Control", "no-store")
+	html(c, "login.html", "pages.login.title", gin.H{"compact": compact, "loginTitle": caption, "cur_ver": c.GetString("asset_version")})
 }
 
 // login handles user authentication and session creation.
 func (a *IndexController) login(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	var form LoginForm
 
 	if err := c.ShouldBind(&form); err != nil {
@@ -71,29 +75,22 @@ func (a *IndexController) login(c *gin.Context) {
 		return
 	}
 
-	user, checkErr := a.userService.CheckUser(form.Username, form.Password, form.TwoFactorCode)
+	ip := c.RemoteIP()
+	if len(form.Username) > 256 || !a.limiter.allow(ip, time.Now()) {
+		pureJsonMsg(c, http.StatusTooManyRequests, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
+		return
+	}
+	user, _ := a.userService.CheckUser(form.Username, form.Password, form.TwoFactorCode)
 	timeStr := time.Now().Format("2006-01-02 15:04:05")
-	safeUser := template.HTMLEscapeString(form.Username)
-	safePass := template.HTMLEscapeString(form.Password)
-
+	safeUser := template.HTMLEscapeString(strings.Join(strings.Fields(form.Username), " "))
 	if user == nil {
-		logger.Warningf("wrong username: \"%s\", password: \"%s\", IP: \"%s\"", safeUser, safePass, getRemoteIp(c))
-
-		notifyPass := safePass
-
-		if checkErr != nil && checkErr.Error() == "invalid 2fa code" {
-			translatedError := a.tgbot.I18nBot("tgbot.messages.2faFailed")
-			notifyPass = fmt.Sprintf("*** (%s)", translatedError)
-		}
-
-		a.tgbot.UserLoginNotify(safeUser, notifyPass, getRemoteIp(c), timeStr, 0)
+		logger.Warningf("failed login: username=%q IP=%q", safeUser, ip)
+		a.tgbot.UserLoginNotify(safeUser, ip, timeStr, 0)
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
-
-	logger.Infof("%s logged in successfully, Ip Address: %s\n", safeUser, getRemoteIp(c))
-	a.tgbot.UserLoginNotify(safeUser, ``, getRemoteIp(c), timeStr, 1)
-
+	a.limiter.clear(ip)
+	a.tgbot.UserLoginNotify(safeUser, ip, timeStr, 1)
 	if err := session.SetLoginUser(c, user); err != nil {
 		logger.Warning("Unable to save session:", err)
 		return

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -16,13 +17,14 @@ import (
 
 // InboundController handles HTTP requests related to Xray inbounds management.
 type InboundController struct {
+	renderClash    ClashRenderer
 	inboundService service.InboundService
 	xrayService    service.XrayService
 }
 
 // NewInboundController creates a new InboundController and sets up its routes.
-func NewInboundController(g *gin.RouterGroup) *InboundController {
-	a := &InboundController{}
+func NewInboundController(g *gin.RouterGroup, render ClashRenderer) *InboundController {
+	a := &InboundController{renderClash: render}
 	a.initRouter(g)
 	return a
 }
@@ -71,6 +73,9 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.POST("/clearClientIps/:email", a.clearClientIps)
 	g.POST("/addClient", a.addInboundClient)
 	g.POST("/:id/copyClients", a.copyInboundClients)
+	g.POST("/:id/clash", a.singleClash)
+	g.POST("/:id/history", a.clientHistory)
+	g.POST("/:id/resetDevices", a.clientHistory)
 	g.POST("/:id/delClient/:clientId", a.delInboundClient)
 	g.POST("/updateClient/:clientId", a.updateInboundClient)
 	g.POST("/:id/resetClientTraffic/:email", a.resetClientTraffic)
@@ -82,6 +87,22 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.POST("/lastOnline", a.lastOnline)
 	g.POST("/updateClientTraffic/:email", a.updateClientTraffic)
 	g.POST("/:id/delClientByEmail/:email", a.delInboundClientByEmail)
+}
+
+func (a *InboundController) clientHistory(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	user := session.GetLoginUser(c)
+	if err != nil || id < 1 || user == nil {
+		c.AbortWithStatus(404)
+		return
+	}
+	report, err := a.inboundService.ClientHistory(user.Id, id, c.PostForm("email"), strings.HasSuffix(c.FullPath(), "/resetDevices"))
+	if err != nil {
+		c.AbortWithStatus(404)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	jsonObj(c, report, nil)
 }
 
 type CopyInboundClientsRequest struct {
@@ -344,6 +365,14 @@ func (a *InboundController) copyInboundClients(c *gin.Context) {
 		return
 	}
 
+	user := session.GetLoginUser(c)
+	for _, id := range []int{targetID, req.SourceInboundID} {
+		ib, err := a.inboundService.GetInbound(id)
+		if err != nil || user == nil || ib.UserId != user.Id {
+			c.AbortWithStatus(404)
+			return
+		}
+	}
 	result, needRestart, err := a.inboundService.CopyInboundClients(targetID, req.SourceInboundID, req.ClientEmails, req.Flow)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)

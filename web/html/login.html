@@ -5,7 +5,7 @@
 <a-layout id="app" v-cloak :class="themeSwitcher.currentTheme + ' login-app'">
   <transition name="list" appear>
     <a-layout-content class="under min-h-0">
-      <div class="waves-header">
+      {{if not .compact}}<div class="waves-header">
         <div class="waves-inner-header"></div>
         <svg class="waves" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
           viewBox="0 24 150 28" preserveAspectRatio="none" shape-rendering="auto">
@@ -20,7 +20,7 @@
           </g>
         </svg>
       </div>
-      <a-row type="flex" justify="center" align="middle" class="h-100 overflow-y-auto overflow-x-hidden">
+      {{end}}<a-row type="flex" justify="center" align="middle" class="h-100 overflow-y-auto overflow-x-hidden">
         <a-col :xs="22" :sm="12" :md="10" :lg="8" :xl="6" :xxl="5" id="login" class="my-3rem">
           <template v-if="!loadingStates.fetched">
             <div class="text-center">
@@ -49,12 +49,12 @@
             </div>
             <a-row type="flex" justify="center">
               <a-col :style="{ width: '100%' }">
-                <h2 class="title headline zoom">
+                {{if or .compact .loginTitle}}<h2 class="title">{{if .loginTitle}}{{ .loginTitle }}{{else}}{{ i18n "login" }}{{end}}</h2>{{else}}<h2 class="title headline zoom">
                   <span class="words-wrapper">
                     <b class="is-visible">{{ i18n "pages.login.hello" }}</b>
                     <b>{{ i18n "pages.login.title" }}</b>
                   </span>
-                </h2>
+                </h2>{{end}}
               </a-col>
             </a-row>
             <a-row type="flex" justify="center">

@@ -40,5 +40,10 @@
             </template>
         </a-setting-list-item>
     </a-collapse-panel>
+    <a-collapse-panel key="3" header='{{ i18n "panelCompact" }}'>
+      <a-form-item label='{{ i18n "panelCaption" }}'><a-input v-model.trim="allSetting.panelCaption" :max-length="40"></a-input></a-form-item>
+      <a-form-item label='{{ i18n "panelCompact" }}'><a-switch v-model="allSetting.panelCompact"></a-switch></a-form-item>
+      <a-form-item label='{{ i18n "panelAllowed" }}'><a-input v-model.trim="allSetting.panelAllowed" placeholder="192.0.2.10, 2001:db8::/32"></a-input></a-form-item>
+    </a-collapse-panel>
 </a-collapse>
 {{end}}

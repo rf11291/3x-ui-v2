@@ -11,13 +11,10 @@ cur_dir=$(pwd)
 xui_folder="${XUI_MAIN_FOLDER:=/usr/local/x-ui}"
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
 
-# This distribution is intentionally pinned to the private reference release.
-# Set XUI_GITHUB_TOKEN to a GitHub token with read access when installing from
-# the private repository. XUI_GITHUB_REPO and XUI_VERSION remain overrideable
-# for a future private release.
+# Pin the binary and management scripts to the same verified release.
 github_repo="${XUI_GITHUB_REPO:-rf11291/3x-ui-v2}"
-github_version="${XUI_VERSION:-v2.9.5}"
-github_ref="${XUI_GITHUB_REF:-main}"
+github_version="${XUI_VERSION:-v2.10.0}"
+github_ref="${XUI_GITHUB_REF:-$github_version}"
 github_raw_url="https://raw.githubusercontent.com/${github_repo}/${github_ref}"
 github_auth_args=()
 [[ -n "${XUI_GITHUB_TOKEN:-}" ]] && github_auth_args=(-H "Authorization: Bearer ${XUI_GITHUB_TOKEN}")
@@ -26,17 +23,39 @@ github_curl() {
     curl "${github_auth_args[@]}" "$@"
 }
 
-download_release_asset() {
+fetch_asset() {
     local asset_name="$1" output_file="$2" asset_id
+    if [[ -z "${XUI_GITHUB_TOKEN:-}" ]]; then
+        github_curl -fsSL --retry 3 -o "$output_file" "https://github.com/${github_repo}/releases/download/${github_version}/${asset_name}"
+        return
+    fi
     asset_id=$(github_curl -fsSL "https://api.github.com/repos/${github_repo}/releases/tags/${github_version}" \
         | awk -v asset="${asset_name}" '
             /"id": [0-9]+,/ { id=$2; gsub(",", "", id) }
             $0 ~ "\\\"name\\\": \\\"" asset "\\\"" { print id; exit }
         ')
     [[ -n "${asset_id}" ]] || return 1
-    github_curl -4fL --location-trusted -H 'Accept: application/octet-stream' \
+    github_curl -4fL -H 'Accept: application/octet-stream' \
         -o "${output_file}" "https://api.github.com/repos/${github_repo}/releases/assets/${asset_id}"
 }
+
+download_release_asset() {
+    local asset="$1" target="$2" stage expected actual
+    [[ "$asset" == "x-ui-linux-$(arch).tar.gz" ]] || return 1
+    stage=$(mktemp -d "${target}.verify.XXXXXXXX") || return 1
+    (
+        trap 'rm -rf -- "$stage"' EXIT
+        fetch_asset SHA256SUMS "$stage/SHA256SUMS" || exit 1
+        expected=$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$stage/SHA256SUMS")
+        [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || exit 1
+        fetch_asset "$asset" "$stage/archive" || exit 1
+        actual=$(sha256sum "$stage/archive" | awk '{print $1}')
+        [[ "$expected" == "$actual" ]] || { echo "SHA256 mismatch" >&2; exit 1; }
+        tar -tzf "$stage/archive" x-ui/x-ui "x-ui/bin/xray-linux-$(arch)" >/dev/null || exit 1
+        mv -f "$stage/archive" "$target"
+    )
+}
+
 
 # check root
 [[ $EUID -ne 0 ]] && echo -e "${red}Fatal error: ${plain} Please run this script with root privilege \n " && exit 1
@@ -63,11 +82,12 @@ arch() {
         armv6* | armv6) echo 'armv6' ;;
         armv5* | armv5) echo 'armv5' ;;
         s390x) echo 's390x' ;;
-        *) echo -e "${green}Unsupported CPU architecture! ${plain}" && rm -f install.sh && exit 1 ;;
+        *) echo "Unsupported CPU architecture" >&2; return 1 ;;
     esac
 }
 
-echo "Arch: $(arch)"
+platform=$(arch) || exit 1
+echo "Arch: $platform"
 
 # Simple helpers
 is_ipv4() {
@@ -87,16 +107,44 @@ is_domain() {
 is_port_in_use() {
     local port="$1"
     if command -v ss > /dev/null 2>&1; then
-        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {exit 0} END {exit 1}'
+        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {found=1} END {exit !found}'
         return
     fi
     if command -v netstat > /dev/null 2>&1; then
-        netstat -lnt 2> /dev/null | awk -v p=":${port} " '$4 ~ p {exit 0} END {exit 1}'
+        netstat -lnt 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {found=1} END {exit !found}'
         return
     fi
     if command -v lsof > /dev/null 2>&1; then
         lsof -nP -iTCP:${port} -sTCP:LISTEN > /dev/null 2>&1 && return 0
     fi
+    return 1
+}
+
+select_panel_port() {
+    local port="${XUI_PANEL_PORT:-}" attempt confirm
+    if [[ -z "$port" && -t 0 ]]; then
+        read -rp "Set a custom panel port? [y/N]: " confirm
+        if [[ "$confirm" =~ ^[Yy] ]]; then
+            read -rp "Panel port: " port
+            [[ -n "$port" ]] || return 1
+        fi
+    fi
+    if [[ -n "$port" ]]; then
+        if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535 || port == 2096)) || is_port_in_use "$port"; then
+            echo "Invalid or occupied panel port." >&2
+            return 1
+        fi
+        echo "$port"
+        return 0
+    fi
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        port=$(shuf -i 20000-29999 -n 1) || return 1
+        if ! is_port_in_use "$port"; then
+            echo "$port"
+            return 0
+        fi
+    done
+    echo "No free panel port found." >&2
     return 1
 }
 
@@ -190,7 +238,7 @@ setup_ssl_certificate() {
     ~/.acme.sh/acme.sh --installcert -d ${domain} \
         --key-file /root/cert/${domain}/privkey.pem \
         --fullchain-file /root/cert/${domain}/fullchain.pem \
-        --reloadcmd "systemctl restart x-ui" > /dev/null 2>&1
+        --reloadcmd "true" > /dev/null 2>&1
 
     if [ $? -ne 0 ]; then
         echo -e "${yellow}Failed to install certificate${plain}"
@@ -259,7 +307,7 @@ setup_ip_certificate() {
     fi
 
     # Set reload command for auto-renewal (add || true so it doesn't fail during first install)
-    local reloadCmd="systemctl restart x-ui 2>/dev/null || rc-service x-ui restart 2>/dev/null || true"
+    local reloadCmd="true"
 
     # Choose port for HTTP-01 listener (default 80, prompt override)
     local WebPort=""
@@ -458,19 +506,19 @@ ssl_cert_issue() {
     fi
 
     # Setup reload command
-    reloadCmd="systemctl restart x-ui || rc-service x-ui restart"
-    echo -e "${green}Default --reloadcmd for ACME is: ${yellow}systemctl restart x-ui || rc-service x-ui restart${plain}"
+    reloadCmd="true"
+    echo -e "${green}Default --reloadcmd for ACME is: ${yellow}true (automatic TLS reload)${plain}"
     echo -e "${green}This command will run on every certificate issue and renew.${plain}"
     read -rp "Would you like to modify --reloadcmd for ACME? (y/n): " setReloadcmd
     if [[ "$setReloadcmd" == "y" || "$setReloadcmd" == "Y" ]]; then
-        echo -e "\n${green}\t1.${plain} Preset: systemctl reload nginx ; systemctl restart x-ui"
+        echo -e "\n${green}\t1.${plain} Preset: systemctl reload nginx"
         echo -e "${green}\t2.${plain} Input your own command"
         echo -e "${green}\t0.${plain} Keep default reloadcmd"
         read -rp "Choose an option: " choice
         case "$choice" in
             1)
-                echo -e "${green}Reloadcmd is: systemctl reload nginx ; systemctl restart x-ui${plain}"
-                reloadCmd="systemctl reload nginx ; systemctl restart x-ui"
+                echo -e "${green}Reloadcmd is: systemctl reload nginx${plain}"
+                reloadCmd="systemctl reload nginx"
                 ;;
             2)
                 echo -e "${yellow}It's recommended to put x-ui restart at the end${plain}"
@@ -714,18 +762,13 @@ config_after_install() {
 
     if [[ ${#existing_webBasePath} -lt 4 ]]; then
         if [[ "$existing_hasDefaultCredential" == "true" ]]; then
-            local config_webBasePath=$(gen_random_string 18)
-            local config_username=$(gen_random_string 10)
-            local config_password=$(gen_random_string 10)
+            local config_webBasePath=$(gen_random_string 24)
+            local config_username=$(gen_random_string 12)
+            local config_password=$(gen_random_string 20)
 
-            read -rp "Would you like to customize the Panel Port settings? (If not, a random port will be applied) [y/n]: " config_confirm
-            if [[ "${config_confirm}" == "y" || "${config_confirm}" == "Y" ]]; then
-                read -rp "Please set up the panel port: " config_port
-                echo -e "${yellow}Your Panel Port is: ${config_port}${plain}"
-            else
-                local config_port=$(shuf -i 1024-62000 -n 1)
-                echo -e "${yellow}Generated random port: ${config_port}${plain}"
-            fi
+            local config_port
+            config_port=$(select_panel_port) || exit 1
+            echo "Panel port: $config_port"
 
             ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}" -port "${config_port}" -webBasePath "${config_webBasePath}"
 
@@ -753,7 +796,7 @@ config_after_install() {
             echo -e "${yellow}⚠ IMPORTANT: Save these credentials securely!${plain}"
             echo -e "${yellow}⚠ SSL Certificate: Enabled and configured${plain}"
         else
-            local config_webBasePath=$(gen_random_string 18)
+            local config_webBasePath=$(gen_random_string 24)
             echo -e "${yellow}WebBasePath is missing or too short. Generating a new one...${plain}"
             ${xui_folder}/x-ui setting -webBasePath "${config_webBasePath}"
             echo -e "${green}New WebBasePath: ${config_webBasePath}${plain}"
@@ -775,8 +818,8 @@ config_after_install() {
         fi
     else
         if [[ "$existing_hasDefaultCredential" == "true" ]]; then
-            local config_username=$(gen_random_string 10)
-            local config_password=$(gen_random_string 10)
+            local config_username=$(gen_random_string 12)
+            local config_password=$(gen_random_string 20)
 
             echo -e "${yellow}Default credentials detected. Security update required...${plain}"
             ${xui_folder}/x-ui setting -username "${config_username}" -password "${config_password}"
@@ -810,14 +853,16 @@ config_after_install() {
 }
 
 install_x-ui() {
-    cd ${xui_folder%/x-ui}/
+    cd "${xui_folder%/x-ui}/" || exit 1
 
+    local upgrading=false
+    [[ -x "$xui_folder/x-ui" ]] && upgrading=true
     # Download resources
     tag_version="${github_version}"
     echo -e "Installing x-ui ${tag_version} from ${github_repo}..."
     download_release_asset "x-ui-linux-$(arch).tar.gz" "${xui_folder}-linux-$(arch).tar.gz"
     if [[ $? -ne 0 ]]; then
-        echo -e "${red}Downloading x-ui failed. For a private repository, set XUI_GITHUB_TOKEN with read access.${plain}"
+        echo -e "${red}Cannot download or verify this release for the selected architecture.${plain}"
         exit 1
     fi
     github_curl -4fLRo /usr/bin/x-ui-temp "${github_raw_url}/x-ui.sh"
@@ -849,13 +894,18 @@ install_x-ui() {
         mv bin/xray-linux-$(arch) bin/xray-linux-arm
         chmod +x bin/xray-linux-arm
     fi
-    chmod +x x-ui bin/xray-linux-$(arch)
+    chmod +x x-ui bin/xray-linux-*
 
     # Update x-ui cli and se set permission
     mv -f /usr/bin/x-ui-temp /usr/bin/x-ui
     chmod +x /usr/bin/x-ui
     mkdir -p /var/log/x-ui
-    config_after_install
+    if [[ "$upgrading" == true ]]; then
+        "$xui_folder/x-ui" migrate || exit 1
+        "$xui_folder/x-ui" setting -show true
+    else
+        config_after_install
+    fi
 
     # Etckeeper compatibility
     if [ -d "/etc/.git" ]; then

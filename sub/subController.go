@@ -7,13 +7,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mhsanaei/3x-ui/v2/config"
+	"github.com/mhsanaei/3x-ui/v2/web"
+	"github.com/mhsanaei/3x-ui/v2/web/service"
 
 	"github.com/gin-gonic/gin"
 )
 
 // SUBController handles HTTP requests for subscription links and JSON configurations.
 type SUBController struct {
+	deviceLimit      int
 	subTitle         string
 	subSupportUrl    string
 	subProfileUrl    string
@@ -128,6 +130,8 @@ func (a *SUBController) subs(c *gin.Context) {
 	subs, lastOnline, traffic, err := a.subService.GetSubs(subId, host)
 	if err != nil || len(subs) == 0 {
 		c.String(400, "Error!")
+	} else if !service.AdmitDevice(subId, c.GetHeader("X-HWID"), a.deviceLimit) {
+		c.AbortWithStatus(http.StatusForbidden)
 	} else {
 		result := ""
 		for _, sub := range subs {
@@ -161,7 +165,7 @@ func (a *SUBController) subs(c *gin.Context) {
 			page := a.subService.BuildPageData(subId, hostHeader, traffic, lastOnline, subs, subURL, subJsonURL, subClashURL, basePathStr)
 			c.HTML(200, "subpage.html", gin.H{
 				"title":        "subscription.title",
-				"cur_ver":      config.GetVersion(),
+				"cur_ver":      web.AssetVersion(),
 				"host":         page.Host,
 				"base_path":    page.BasePath,
 				"sId":          page.SId,
@@ -208,6 +212,8 @@ func (a *SUBController) subJsons(c *gin.Context) {
 	jsonSub, header, err := a.subJsonService.GetJson(subId, host)
 	if err != nil || len(jsonSub) == 0 {
 		c.String(400, "Error!")
+	} else if !service.AdmitDevice(subId, c.GetHeader("X-HWID"), a.deviceLimit) {
+		c.AbortWithStatus(http.StatusForbidden)
 	} else {
 		profileUrl := a.subProfileUrl
 		if profileUrl == "" {
@@ -225,6 +231,8 @@ func (a *SUBController) subClashs(c *gin.Context) {
 	clashSub, header, err := a.subClashService.GetClash(subId, host)
 	if err != nil || len(clashSub) == 0 {
 		c.String(400, "Error!")
+	} else if !service.AdmitDevice(subId, c.GetHeader("X-HWID"), a.deviceLimit) {
+		c.AbortWithStatus(http.StatusForbidden)
 	} else {
 		profileUrl := a.subProfileUrl
 		if profileUrl == "" {

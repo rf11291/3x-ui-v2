@@ -1,0 +1,22 @@
+{{define "modals/clash"}}
+<a-modal title="Clash YAML" :visible="!!clash" @cancel="closeClash" :width="580"
+  :class="themeSwitcher.currentTheme" :destroy-on-close="true" :mask-closable="true">
+  <template v-if="clash">
+    <a-select v-if="clash.accounts.length > 1" :value="clash.email" show-search
+      style="width:100%;margin-bottom:12px" @change="v => loadClash(v,clash.endpoint)">
+      <a-select-option v-for="item in clash.accounts" :key="item" :value="item">[[ item ]]</a-select-option>
+    </a-select>
+    <a-select v-if="clash.endpoints.length > 1" :value="clash.endpoint"
+      style="width:100%;margin-bottom:12px" @change="v => loadClash(clash.email,v)">
+      <a-select-option v-for="(ep,i) in clash.endpoints" :key="i" :value="i">[[ ep.dest ]]:[[ ep.port ]]</a-select-option>
+    </a-select>
+    <a-spin :spinning="clash.loading">
+      <a-alert v-if="clash.error" type="warning" :message="clash.error" show-icon></a-alert>
+      <pre v-else dir="ltr" tabindex="0" class="clash-yaml"><code v-for="(line,i) in clash.lines" :key="i"><b v-text="line.key"></b><span v-text="line.value"></span></code></pre>
+    </a-spin>
+  </template>
+  <template slot="footer">
+    <a-button type="primary" icon="copy" :disabled="!clash || !clash.yaml" @click="copyClash">{{ i18n "copy" }}</a-button>
+  </template>
+</a-modal>
+{{end}}

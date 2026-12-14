@@ -22,6 +22,10 @@
 
 As an enhanced fork of the original X-UI project, 3X-UI provides improved stability, broader protocol support, and additional features.
 
+## v2.10.0
+
+Select **Clash YAML** on an inbound or a client to copy one Mihomo proxy entry. Full subscription profiles remain available through the existing subscription URLs. See the [upgrade notes in Chinese](docs/v2.10.0.zh_CN.md).
+
 ## Quick Start
 
 ```bash

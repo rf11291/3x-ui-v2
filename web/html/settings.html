@@ -272,6 +272,7 @@
       }
     },
     methods: {
+      reloadCerts() { return HttpUtil.post("panel/api/certificates/reload", {}); },
       loading(spinning = true) {
         this.loadingStates.spinning = spinning;
       },

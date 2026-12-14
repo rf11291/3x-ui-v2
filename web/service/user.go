@@ -1,7 +1,9 @@
 package service
 
 import (
+	"encoding/base32"
 	"errors"
+	"strings"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -94,7 +96,9 @@ func (s *UserService) CheckUser(username string, password string, twoFactorCode 
 			return nil, err
 		}
 
-		if gotp.NewDefaultTOTP(twoFactorToken).Now() != twoFactorCode {
+		twoFactorToken = strings.TrimRight(strings.ToUpper(strings.Join(strings.Fields(twoFactorToken), "")), "=")
+		decoded, decodeErr := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(twoFactorToken)
+		if decodeErr != nil || len(decoded) == 0 || gotp.NewDefaultTOTP(twoFactorToken).Now() != twoFactorCode {
 			return nil, errors.New("invalid 2fa code")
 		}
 	}

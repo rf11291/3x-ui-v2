@@ -29,6 +29,7 @@ func SetLoginUser(c *gin.Context, user *model.User) error {
 		return nil
 	}
 	s := sessions.Default(c)
+	s.Clear()
 	s.Set(loginUserKey, *user)
 	return s.Save()
 }

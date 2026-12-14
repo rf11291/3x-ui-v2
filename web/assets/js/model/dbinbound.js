@@ -20,7 +20,9 @@ class DBInbound {
         this.streamSettings = "";
         this.tag = "";
         this.sniffing = "";
-        this.clientStats = ""
+        this.clientStats = "";
+        this.ssKeys = {};
+        this.ssInvalid = [];
         if (data == null) {
             return;
         }
@@ -127,6 +129,7 @@ class DBInbound {
         };
 
         this._cachedInbound = Inbound.fromJson(config);
+        this._cachedInbound.ssKeys = this.ssKeys;
         return this._cachedInbound;
     }
 

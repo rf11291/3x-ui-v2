@@ -64,6 +64,17 @@ jobs:
 
       - name: Run tests
         run: |
+          bash -n install.sh
+          bash -n update.sh
+          bash -n x-ui.sh
+          bash scripts/test-install.sh
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-compatible-v1.19.35.gz -o mihomo.gz
+          echo "798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f  mihomo.gz" | sha256sum -c -
+          gzip -dc mihomo.gz > mihomo
+          chmod +x mihomo
+          export MIHOMO_TEST_BINARY="$RUNNER_TEMP/mihomo"
+          cd "$GITHUB_WORKSPACE"
           XRAY_VERSION=$(cat config/xray-version)
           mkdir -p "$RUNNER_TEMP/xray-test"
           curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip" -o "$RUNNER_TEMP/xray-test/core.zip"
@@ -76,8 +87,9 @@ jobs:
     permissions:
       contents: write
     strategy:
+      fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.full_build && '["amd64","arm64","armv7","armv6","386","armv5","s390x"]' || '["amd64"]') }}
+        platform: ${{ fromJSON((inputs.full_build || github.ref_type == 'tag') && '["amd64","arm64","armv7","armv6","386","armv5","s390x"]' || '["amd64"]') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -182,24 +194,13 @@ jobs:
           name: x-ui-linux-${{ matrix.platform }}
           path: ./x-ui-linux-${{ matrix.platform }}.tar.gz
 
-      - name: Upload files to GH release
-        uses: svenstaro/upload-release-action@v2
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          tag: ${{ github.ref_name }}
-          file: x-ui-linux-${{ matrix.platform }}.tar.gz
-          asset_name: x-ui-linux-${{ matrix.platform }}.tar.gz
-          overwrite: true
-          prerelease: true
-
   # =================================
   #  Windows Build
   # =================================
   build-windows:
     name: Build for Windows
     needs: analyze
-    if: github.event_name == 'workflow_dispatch' && inputs.full_build
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.full_build)
     permissions:
       contents: write
     strategy:
@@ -220,12 +221,12 @@ jobs:
       - name: Install MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-sqlite3
-            mingw-w64-x86_64-pkg-config
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-pkg-config
 
       - name: Build 3X-UI for Windows (CGO)
         shell: msys2 {0}
@@ -280,13 +281,26 @@ jobs:
           name: x-ui-windows-amd64
           path: ./x-ui-windows-amd64.zip
 
-      - name: Upload files to GH release
-        uses: svenstaro/upload-release-action@v2
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+  publish:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: [build, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
         with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          tag: ${{ github.ref_name }}
-          file: x-ui-windows-amd64.zip
-          asset_name: x-ui-windows-amd64.zip
-          overwrite: true
-          prerelease: true
+          path: release
+          merge-multiple: true
+      - name: Check packages and stage a single pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd release
+          for arch in amd64 arm64 armv7 armv6 armv5 386 s390x; do
+            tar -tzf "x-ui-linux-$arch.tar.gz" x-ui/x-ui "x-ui/bin/xray-linux-$arch" >/dev/null
+          done
+          unzip -tq x-ui-windows-amd64.zip
+          sha256sum x-ui-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --generate-notes x-ui-* SHA256SUMS

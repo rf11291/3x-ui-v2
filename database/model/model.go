@@ -45,6 +45,8 @@ type User struct {
 
 // Inbound represents an Xray inbound configuration with traffic statistics and settings.
 type Inbound struct {
+	SSKeys               map[string]string    `json:"ssKeys,omitempty" gorm:"-"`
+	SSInvalid            []string             `json:"ssInvalid,omitempty" gorm:"-"`
 	Id                   int                  `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`                                                    // Unique identifier
 	UserId               int                  `json:"-"`                                                                                               // Associated user ID
 	Up                   int64                `json:"up" form:"up"`                                                                                    // Upload traffic in bytes
@@ -135,6 +137,7 @@ type ClientReverse struct {
 
 // Client represents a client configuration for Xray inbounds with traffic limits and settings.
 type Client struct {
+	Group      string         `json:"group,omitempty"`
 	ID         string         `json:"id,omitempty"`                 // Unique client identifier
 	Security   string         `json:"security"`                     // Security method (e.g., "auto", "aes-128-gcm")
 	Password   string         `json:"password,omitempty"`           // Client password

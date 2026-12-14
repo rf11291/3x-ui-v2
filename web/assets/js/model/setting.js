@@ -1,6 +1,9 @@
 class AllSetting {
 
     constructor(data) {
+        this.panelCaption = "";
+        this.panelCompact = true;
+        this.panelAllowed = "";
         this.webListen = "";
         this.webDomain = "";
         this.webPort = 2053;
@@ -26,6 +29,7 @@ class AllSetting {
         this.twoFactorEnable = false;
         this.twoFactorToken = "";
         this.xrayTemplateConfig = "";
+        this.subDeviceLimit = 0;
         this.subEnable = true;
         this.subJsonEnable = false;
         this.subTitle = "";

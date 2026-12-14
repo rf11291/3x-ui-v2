@@ -2,6 +2,7 @@ package job
 
 import (
 	"encoding/json"
+	"sync"
 
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
@@ -13,6 +14,10 @@ import (
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
 type XrayTrafficJob struct {
+	mu              sync.Mutex
+	pending         bool
+	traffic         []*xray.Traffic
+	clients         []*xray.ClientTraffic
 	settingService  service.SettingService
 	xrayService     service.XrayService
 	inboundService  service.InboundService
@@ -28,21 +33,30 @@ func NewXrayTrafficJob() *XrayTrafficJob {
 // real-time updates over WebSocket using compact delta payloads — no REST
 // fallback, scales to 10k–20k+ clients per inbound.
 func (j *XrayTrafficJob) Run() {
-	if !j.xrayService.IsXrayRunning() {
+	if !j.mu.TryLock() {
 		return
 	}
-	traffics, clientTraffics, err := j.xrayService.GetXrayTraffic()
+	defer j.mu.Unlock()
+	// QueryStats(reset=true) consumes a delta. Retain it until the entire
+	// accounting transaction commits, before asking the core for another.
+	if !j.pending {
+		if !j.xrayService.IsXrayRunning() {
+			return
+		}
+		var err error
+		j.traffic, j.clients, err = j.xrayService.GetXrayTraffic()
+		if err != nil {
+			return
+		}
+		j.pending = true
+	}
+	traffics, clientTraffics := j.traffic, j.clients
+	needRestart, clientsDisabled, err := j.inboundService.AddTraffic(traffics, clientTraffics)
 	if err != nil {
+		logger.Warning("traffic transaction failed, will retry: ", err)
 		return
 	}
-	needRestart0, clientsDisabled, err := j.inboundService.AddTraffic(traffics, clientTraffics)
-	if err != nil {
-		logger.Warning("add inbound traffic failed:", err)
-	}
-	err, needRestart1 := j.outboundService.AddTraffic(traffics, clientTraffics)
-	if err != nil {
-		logger.Warning("add outbound traffic failed:", err)
-	}
+	j.pending, j.traffic, j.clients = false, nil, nil
 	if clientsDisabled {
 		restartOnDisable, settingErr := j.settingService.GetRestartXrayOnClientDisable()
 		if settingErr != nil {
@@ -60,7 +74,7 @@ func (j *XrayTrafficJob) Run() {
 	} else if err != nil {
 		logger.Warning("get ExternalTrafficInformEnable failed:", err)
 	}
-	if needRestart0 || needRestart1 {
+	if needRestart {
 		j.xrayService.SetToNeedRestart()
 	}
 

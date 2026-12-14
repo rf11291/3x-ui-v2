@@ -10,8 +10,8 @@ xui_folder="${XUI_MAIN_FOLDER:=/usr/local/x-ui}"
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
 
 github_repo="${XUI_GITHUB_REPO:-rf11291/3x-ui-v2}"
-github_version="${XUI_VERSION:-v2.9.5}"
-github_ref="${XUI_GITHUB_REF:-main}"
+github_version="${XUI_VERSION:-v2.10.0}"
+github_ref="${XUI_GITHUB_REF:-$github_version}"
 github_raw_url="https://raw.githubusercontent.com/${github_repo}/${github_ref}"
 github_auth_args=()
 [[ -n "${XUI_GITHUB_TOKEN:-}" ]] && github_auth_args=(-H "Authorization: Bearer ${XUI_GITHUB_TOKEN}")
@@ -20,17 +20,39 @@ github_curl() {
     ${curl_bin} "${github_auth_args[@]}" "$@"
 }
 
-download_release_asset() {
+fetch_asset() {
     local asset_name="$1" output_file="$2" asset_id
+    if [[ -z "${XUI_GITHUB_TOKEN:-}" ]]; then
+        github_curl -fsSL --retry 3 -o "$output_file" "https://github.com/${github_repo}/releases/download/${github_version}/${asset_name}"
+        return
+    fi
     asset_id=$(github_curl -fsSL "https://api.github.com/repos/${github_repo}/releases/tags/${github_version}" \
         | awk -v asset="${asset_name}" '
             /"id": [0-9]+,/ { id=$2; gsub(",", "", id) }
             $0 ~ "\\\"name\\\": \\\"" asset "\\\"" { print id; exit }
         ')
     [[ -n "${asset_id}" ]] || return 1
-    github_curl -4fL --location-trusted -H 'Accept: application/octet-stream' \
+    github_curl -4fL -H 'Accept: application/octet-stream' \
         -o "${output_file}" "https://api.github.com/repos/${github_repo}/releases/assets/${asset_id}"
 }
+
+download_release_asset() {
+    local asset="$1" target="$2" stage expected actual
+    [[ "$asset" == "x-ui-linux-$(arch).tar.gz" ]] || return 1
+    stage=$(mktemp -d "${target}.verify.XXXXXXXX") || return 1
+    (
+        trap 'rm -rf -- "$stage"' EXIT
+        fetch_asset SHA256SUMS "$stage/SHA256SUMS" || exit 1
+        expected=$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$stage/SHA256SUMS")
+        [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || exit 1
+        fetch_asset "$asset" "$stage/archive" || exit 1
+        actual=$(sha256sum "$stage/archive" | awk '{print $1}')
+        [[ "$expected" == "$actual" ]] || { echo "SHA256 mismatch" >&2; exit 1; }
+        tar -tzf "$stage/archive" x-ui/x-ui "x-ui/bin/xray-linux-$(arch)" >/dev/null || exit 1
+        mv -f "$stage/archive" "$target"
+    )
+}
+
 
 # Don't edit this config
 b_source="${BASH_SOURCE[0]}"
@@ -84,11 +106,12 @@ arch() {
         armv6* | armv6) echo 'armv6' ;;
         armv5* | armv5) echo 'armv5' ;;
         s390x) echo 's390x' ;;
-        *) echo -e "${red}Unsupported CPU architecture!${plain}" && rm -f "${cur_dir}/${script_name}" > /dev/null 2>&1 && exit 2 ;;
+        *) echo "Unsupported CPU architecture" >&2; return 1 ;;
     esac
 }
 
-echo "Arch: $(arch)"
+platform=$(arch) || exit 1
+echo "Arch: $platform"
 
 # Simple helpers
 is_ipv4() {
@@ -108,11 +131,11 @@ is_domain() {
 is_port_in_use() {
     local port="$1"
     if command -v ss > /dev/null 2>&1; then
-        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {exit 0} END {exit 1}'
+        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {found=1} END {exit !found}'
         return
     fi
     if command -v netstat > /dev/null 2>&1; then
-        netstat -lnt 2> /dev/null | awk -v p=":${port} " '$4 ~ p {exit 0} END {exit 1}'
+        netstat -lnt 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {found=1} END {exit !found}'
         return
     fi
     if command -v lsof > /dev/null 2>&1; then
@@ -212,7 +235,7 @@ setup_ssl_certificate() {
     ~/.acme.sh/acme.sh --installcert -d ${domain} \
         --key-file /root/cert/${domain}/privkey.pem \
         --fullchain-file /root/cert/${domain}/fullchain.pem \
-        --reloadcmd "systemctl restart x-ui" > /dev/null 2>&1
+        --reloadcmd "true" > /dev/null 2>&1
 
     if [ $? -ne 0 ]; then
         echo -e "${yellow}Failed to install certificate${plain}"
@@ -280,7 +303,7 @@ setup_ip_certificate() {
     fi
 
     # Set reload command for auto-renewal (add || true so it doesn't fail if service stopped)
-    local reloadCmd="systemctl restart x-ui 2>/dev/null || rc-service x-ui restart 2>/dev/null || true"
+    local reloadCmd="true"
 
     # Choose port for HTTP-01 listener (default 80, prompt override)
     local WebPort=""
@@ -477,19 +500,19 @@ ssl_cert_issue() {
     fi
 
     # Setup reload command
-    reloadCmd="systemctl restart x-ui || rc-service x-ui restart"
-    echo -e "${green}Default --reloadcmd for ACME is: ${yellow}systemctl restart x-ui || rc-service x-ui restart${plain}"
+    reloadCmd="true"
+    echo -e "${green}Default --reloadcmd for ACME is: ${yellow}true (automatic TLS reload)${plain}"
     echo -e "${green}This command will run on every certificate issue and renew.${plain}"
     read -rp "Would you like to modify --reloadcmd for ACME? (y/n): " setReloadcmd
     if [[ "$setReloadcmd" == "y" || "$setReloadcmd" == "Y" ]]; then
-        echo -e "\n${green}\t1.${plain} Preset: systemctl reload nginx ; systemctl restart x-ui"
+        echo -e "\n${green}\t1.${plain} Preset: systemctl reload nginx"
         echo -e "${green}\t2.${plain} Input your own command"
         echo -e "${green}\t0.${plain} Keep default reloadcmd"
         read -rp "Choose an option: " choice
         case "$choice" in
             1)
-                echo -e "${green}Reloadcmd is: systemctl reload nginx ; systemctl restart x-ui${plain}"
-                reloadCmd="systemctl reload nginx ; systemctl restart x-ui"
+                echo -e "${green}Reloadcmd is: systemctl reload nginx${plain}"
+                reloadCmd="systemctl reload nginx"
                 ;;
             2)
                 echo -e "${yellow}It's recommended to put x-ui restart at the end${plain}"
@@ -712,85 +735,13 @@ prompt_and_setup_ssl() {
 }
 
 config_after_update() {
-    echo -e "${yellow}x-ui settings:${plain}"
-    ${xui_folder}/x-ui setting -show true
-    ${xui_folder}/x-ui migrate
-
-    # Properly detect empty cert by checking if cert: line exists and has content after it
-    local existing_cert=$(${xui_folder}/x-ui setting -getCert true 2> /dev/null | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
-    local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
-    local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}' | sed 's#^/##')
-
-    # Get server IP
-    local URL_lists=(
-        "https://api4.ipify.org"
-        "https://ipv4.icanhazip.com"
-        "https://v4.api.ipinfo.io/ip"
-        "https://ipv4.myexternalip.com/raw"
-        "https://4.ident.me"
-        "https://check-host.net/ip"
-    )
-    local server_ip=""
-    for ip_address in "${URL_lists[@]}"; do
-        local response=$(curl -s -w "\n%{http_code}" --max-time 3 "${ip_address}" 2> /dev/null)
-        local http_code=$(echo "$response" | tail -n1)
-        local ip_result=$(echo "$response" | head -n-1 | tr -d '[:space:]')
-        if [[ "${http_code}" == "200" && -n "${ip_result}" ]]; then
-            server_ip="${ip_result}"
-            break
-        fi
-    done
-
-    # Handle missing/short webBasePath
-    if [[ ${#existing_webBasePath} -lt 4 ]]; then
-        echo -e "${yellow}WebBasePath is missing or too short. Generating a new one...${plain}"
-        local config_webBasePath=$(gen_random_string 18)
-        ${xui_folder}/x-ui setting -webBasePath "${config_webBasePath}"
-        existing_webBasePath="${config_webBasePath}"
-        echo -e "${green}New WebBasePath: ${config_webBasePath}${plain}"
-    fi
-
-    # Check and prompt for SSL if missing
-    if [[ -z "$existing_cert" ]]; then
-        echo ""
-        echo -e "${red}═══════════════════════════════════════════${plain}"
-        echo -e "${red}      ⚠ NO SSL CERTIFICATE DETECTED ⚠     ${plain}"
-        echo -e "${red}═══════════════════════════════════════════${plain}"
-        echo -e "${yellow}For security, SSL certificate is MANDATORY for all panels.${plain}"
-        echo -e "${yellow}Let's Encrypt now supports both domains and IP addresses!${plain}"
-        echo ""
-
-        if [[ -z "${server_ip}" ]]; then
-            echo -e "${red}Failed to detect server IP${plain}"
-            echo -e "${yellow}Please configure SSL manually using: x-ui${plain}"
-            return
-        fi
-
-        # Prompt and setup SSL (domain or IP)
-        prompt_and_setup_ssl "${existing_port}" "${existing_webBasePath}" "${server_ip}"
-
-        echo ""
-        echo -e "${green}═══════════════════════════════════════════${plain}"
-        echo -e "${green}     Panel Access Information              ${plain}"
-        echo -e "${green}═══════════════════════════════════════════${plain}"
-        echo -e "${green}Access URL: https://${SSL_HOST}:${existing_port}/${existing_webBasePath}${plain}"
-        echo -e "${green}═══════════════════════════════════════════${plain}"
-        echo -e "${yellow}⚠ SSL Certificate: Enabled and configured${plain}"
-    else
-        echo -e "${green}SSL certificate is already configured${plain}"
-        # Show access URL with existing certificate
-        local cert_domain=$(basename "$(dirname "$existing_cert")")
-        echo ""
-        echo -e "${green}═══════════════════════════════════════════${plain}"
-        echo -e "${green}     Panel Access Information              ${plain}"
-        echo -e "${green}═══════════════════════════════════════════${plain}"
-        echo -e "${green}Access URL: https://${cert_domain}:${existing_port}/${existing_webBasePath}${plain}"
-        echo -e "${green}═══════════════════════════════════════════${plain}"
-    fi
+    # An update must not change an existing URL, login, or TLS termination.
+    "${xui_folder}/x-ui" migrate || _fail "Database migration failed."
+    "${xui_folder}/x-ui" setting -show true
 }
 
 update_x-ui() {
-    cd ${xui_folder%/x-ui}/
+    cd "${xui_folder%/x-ui}/" || exit 1
 
     if [ -f "${xui_folder}/x-ui" ]; then
         current_xui_version=$(${xui_folder}/x-ui -v)
@@ -808,7 +759,7 @@ update_x-ui() {
         echo -e "${yellow}Trying to fetch version with IPv4...${plain}"
         download_release_asset "x-ui-linux-$(arch).tar.gz" "${xui_folder}-linux-$(arch).tar.gz" 2> /dev/null
         if [[ $? -ne 0 ]]; then
-            _fail "ERROR: Failed to download x-ui. For a private repository, set XUI_GITHUB_TOKEN with read access."
+            _fail "ERROR: Cannot download or verify this release for the selected architecture."
         fi
     fi
 
@@ -866,7 +817,7 @@ update_x-ui() {
         chmod +x bin/xray-linux-arm > /dev/null 2>&1
     fi
 
-    chmod +x x-ui bin/xray-linux-$(arch) > /dev/null 2>&1
+    chmod +x x-ui bin/xray-linux-* > /dev/null 2>&1
 
     echo -e "${green}Downloading and installing x-ui.sh script...${plain}"
     github_curl -fLRo /usr/bin/x-ui "${github_raw_url}/x-ui.sh" > /dev/null 2>&1

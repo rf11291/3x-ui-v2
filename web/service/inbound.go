@@ -44,6 +44,7 @@ func (s *InboundService) GetInbounds(userId int) ([]*model.Inbound, error) {
 	}
 	// Enrich client stats with UUID/SubId from inbound settings
 	for _, inbound := range inbounds {
+		describeSS(inbound)
 		clients, _ := s.GetClients(inbound)
 		if len(clients) == 0 || len(inbound.ClientStats) == 0 {
 			continue
@@ -135,17 +136,13 @@ func (s *InboundService) checkPortExist(listen string, port int, ignoreId int) (
 }
 
 func (s *InboundService) GetClients(inbound *model.Inbound) ([]model.Client, error) {
-	settings := map[string][]model.Client{}
-	json.Unmarshal([]byte(inbound.Settings), &settings)
-	if settings == nil {
-		return nil, fmt.Errorf("setting is null")
+	var settings struct {
+		Clients []model.Client `json:"clients"`
 	}
-
-	clients := settings["clients"]
-	if clients == nil {
-		return nil, nil
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return nil, err
 	}
-	return clients, nil
+	return settings.Clients, nil
 }
 
 func (s *InboundService) getAllEmails() ([]string, error) {
@@ -162,58 +159,34 @@ func (s *InboundService) getAllEmails() ([]string, error) {
 	return emails, nil
 }
 
-func (s *InboundService) contains(slice []string, str string) bool {
-	lowerStr := strings.ToLower(str)
-	for _, s := range slice {
-		if strings.ToLower(s) == lowerStr {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *InboundService) checkEmailsExistForClients(clients []model.Client) (string, error) {
-	allEmails, err := s.getAllEmails()
+	all, err := s.getAllEmails()
 	if err != nil {
 		return "", err
 	}
-	var emails []string
-	for _, client := range clients {
-		if client.Email != "" {
-			if s.contains(emails, client.Email) {
-				return client.Email, nil
-			}
-			if s.contains(allEmails, client.Email) {
-				return client.Email, nil
-			}
-			emails = append(emails, client.Email)
+	seen := make(map[string]struct{}, len(all)+len(clients))
+	for _, email := range all {
+		seen[strings.ToLower(email)] = struct{}{}
+	}
+	for _, c := range clients {
+		if c.Email == "" {
+			continue
 		}
+		key := strings.ToLower(c.Email)
+		if _, exists := seen[key]; exists {
+			return c.Email, nil
+		}
+		seen[key] = struct{}{}
 	}
 	return "", nil
 }
 
-func (s *InboundService) checkEmailExistForInbound(inbound *model.Inbound) (string, error) {
-	clients, err := s.GetClients(inbound)
+func (s *InboundService) checkEmailExistForInbound(ib *model.Inbound) (string, error) {
+	clients, err := s.GetClients(ib)
 	if err != nil {
 		return "", err
 	}
-	allEmails, err := s.getAllEmails()
-	if err != nil {
-		return "", err
-	}
-	var emails []string
-	for _, client := range clients {
-		if client.Email != "" {
-			if s.contains(emails, client.Email) {
-				return client.Email, nil
-			}
-			if s.contains(allEmails, client.Email) {
-				return client.Email, nil
-			}
-			emails = append(emails, client.Email)
-		}
-	}
-	return "", nil
+	return s.checkEmailsExistForClients(clients)
 }
 
 // AddInbound creates a new inbound configuration.
@@ -229,6 +202,12 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		return inbound, false, common.NewError("Port already exists:", inbound.Port)
 	}
 
+	if err := checkNewListener(inbound, nil); err != nil {
+		return inbound, false, err
+	}
+	if err := validateSS(inbound, nil, nil); err != nil {
+		return inbound, false, err
+	}
 	existEmail, err := s.checkEmailExistForInbound(inbound)
 	if err != nil {
 		return inbound, false, err
@@ -302,7 +281,9 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if err == nil {
 		if len(inbound.ClientStats) == 0 {
 			for _, client := range clients {
-				s.AddClientStat(tx, inbound.Id, &client)
+				if err = s.AddClientStat(tx, inbound.Id, &client); err != nil {
+					return inbound, false, err
+				}
 			}
 		}
 	} else {
@@ -312,7 +293,12 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	needRestart := false
 	if inbound.Enable {
 		s.xrayApi.Init(p.GetAPIPort())
-		inboundJson, err1 := json.MarshalIndent(inbound.GenXrayInboundConfig(), "", "  ")
+		var runtimeInbound *model.Inbound
+		runtimeInbound, err = s.buildRuntimeInboundForAPI(tx, inbound)
+		if err != nil {
+			return inbound, false, err
+		}
+		inboundJson, err1 := json.MarshalIndent(runtimeInbound.GenXrayInboundConfig(), "", "  ")
 		if err1 != nil {
 			logger.Debug("Unable to marshal inbound config:", err1)
 		}
@@ -415,6 +401,13 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 	if inbound.Enable == enable {
 		return false, nil
 	}
+	if enable {
+		next := *inbound
+		next.Enable = true
+		if err := checkNewListener(&next, inbound); err != nil {
+			return false, err
+		}
+	}
 
 	db := database.GetDB()
 	if err := db.Model(model.Inbound{}).Where("id = ?", id).
@@ -475,6 +468,12 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		return inbound, false, err
 	}
 
+	if err := checkNewListener(inbound, oldInbound); err != nil {
+		return inbound, false, err
+	}
+	if err := validateSS(inbound, oldInbound, nil); err != nil {
+		return inbound, false, err
+	}
 	tag := oldInbound.Tag
 
 	db := database.GetDB()
@@ -614,7 +613,7 @@ func (s *InboundService) buildRuntimeInboundForAPI(tx *gorm.DB, inbound *model.I
 	}
 
 	clients, ok := settings["clients"].([]any)
-	if !ok {
+	if !ok && (inbound.Protocol != model.Shadowsocks || settings["users"] != nil) {
 		return &runtimeInbound, nil
 	}
 
@@ -652,6 +651,9 @@ func (s *InboundService) buildRuntimeInboundForAPI(tx *gorm.DB, inbound *model.I
 	}
 
 	settings["clients"] = finalClients
+	if inbound.Protocol == model.Shadowsocks {
+		xray.LockEmptySS(settings)
+	}
 	modifiedSettings, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return nil, err
@@ -735,7 +737,10 @@ func (s *InboundService) AddInboundClient(data *model.Inbound) (bool, error) {
 		return false, err
 	}
 
-	interfaceClients := settings["clients"].([]any)
+	interfaceClients, ok := settings["clients"].([]any)
+	if !ok || len(interfaceClients) == 0 || len(clients) != len(interfaceClients) {
+		return false, fmt.Errorf("invalid client list")
+	}
 	// Add timestamps for new clients being appended
 	nowTs := time.Now().Unix() * 1000
 	for i := range interfaceClients {
@@ -757,6 +762,9 @@ func (s *InboundService) AddInboundClient(data *model.Inbound) (bool, error) {
 
 	oldInbound, err := s.GetInbound(data.Id)
 	if err != nil {
+		return false, err
+	}
+	if err := validateSS(oldInbound, oldInbound, clients); err != nil {
 		return false, err
 	}
 
@@ -788,7 +796,7 @@ func (s *InboundService) AddInboundClient(data *model.Inbound) (bool, error) {
 		return false, err
 	}
 
-	oldClients := oldSettings["clients"].([]any)
+	oldClients, _ := oldSettings["clients"].([]any)
 	oldClients = append(oldClients, interfaceClients...)
 
 	oldSettings["clients"] = oldClients
@@ -815,7 +823,9 @@ func (s *InboundService) AddInboundClient(data *model.Inbound) (bool, error) {
 	s.xrayApi.Init(p.GetAPIPort())
 	for _, client := range clients {
 		if len(client.Email) > 0 {
-			s.AddClientStat(tx, data.Id, &client)
+			if err = s.AddClientStat(tx, data.Id, &client); err != nil {
+				return false, err
+			}
 			if client.Enable {
 				cipher := ""
 				if oldInbound.Protocol == "shadowsocks" {
@@ -890,7 +900,7 @@ func (s *InboundService) generateRandomCredential(targetProtocol model.Protocol)
 	}
 }
 
-func (s *InboundService) buildTargetClientFromSource(source model.Client, targetProtocol model.Protocol, email string, flow string) (model.Client, error) {
+func (s *InboundService) buildTargetClientFromSource(source model.Client, targetProtocol model.Protocol, method, email string, flow string) (model.Client, error) {
 	nowTs := time.Now().UnixMilli()
 	target := source
 	target.Email = email
@@ -910,7 +920,9 @@ func (s *InboundService) buildTargetClientFromSource(source model.Client, target
 		if flow == "xtls-rprx-vision" || flow == "xtls-rprx-vision-udp443" {
 			target.Flow = flow
 		}
-	case model.Trojan, model.Shadowsocks:
+	case model.Shadowsocks:
+		target.Password = newSSKey(method)
+	case model.Trojan:
 		target.Password = s.generateRandomCredential(targetProtocol)
 	case model.Hysteria:
 		target.Auth = s.generateRandomCredential(targetProtocol)
@@ -981,6 +993,7 @@ func (s *InboundService) CopyInboundClients(targetInboundID int, sourceInboundID
 		}
 	}
 
+	targetMethod := readSS(targetInbound).Method
 	newClients := make([]model.Client, 0)
 	needRestart := false
 	for _, sourceClient := range sourceClients {
@@ -1008,7 +1021,7 @@ func (s *InboundService) CopyInboundClients(targetInboundID int, sourceInboundID
 		}
 
 		targetEmail := s.nextAvailableCopiedEmail(originalEmail, targetInboundID, occupiedEmails)
-		targetClient, buildErr := s.buildTargetClientFromSource(sourceClient, targetInbound.Protocol, targetEmail, flow)
+		targetClient, buildErr := s.buildTargetClientFromSource(sourceClient, targetInbound.Protocol, targetMethod, targetEmail, flow)
 		if buildErr != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", originalEmail, buildErr))
 			continue
@@ -1065,7 +1078,10 @@ func (s *InboundService) DelInboundClient(inboundId int, clientId string) (bool,
 		client_key = "auth"
 	}
 
-	interfaceClients := settings["clients"].([]any)
+	interfaceClients, ok := settings["clients"].([]any)
+	if !ok || len(interfaceClients) == 0 {
+		return false, fmt.Errorf("invalid client list")
+	}
 	var newClients []any
 	needApiDel := false
 	clientFound := false
@@ -1151,10 +1167,16 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 		return false, err
 	}
 
-	interfaceClients := settings["clients"].([]any)
+	interfaceClients, ok := settings["clients"].([]any)
+	if !ok || len(interfaceClients) == 0 || len(clients) != len(interfaceClients) {
+		return false, fmt.Errorf("invalid client list")
+	}
 
 	oldInbound, err := s.GetInbound(data.Id)
 	if err != nil {
+		return false, err
+	}
+	if err := validateSS(oldInbound, oldInbound, clients); err != nil {
 		return false, err
 	}
 
@@ -1260,7 +1282,9 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 				return false, err
 			}
 		} else {
-			s.AddClientStat(tx, data.Id, &clients[0])
+			if err = s.AddClientStat(tx, data.Id, &clients[0]); err != nil {
+				return false, err
+			}
 		}
 	} else {
 		err = s.DelClientStat(tx, oldEmail)
@@ -1318,49 +1342,30 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 }
 
 func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (bool, bool, error) {
-	var err error
-	db := database.GetDB()
-	tx := db.Begin()
-
-	defer func() {
-		if err != nil {
-			tx.Rollback()
-		} else {
-			tx.Commit()
+	var restart, disabled bool
+	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		if err := s.addInboundTraffic(tx, inboundTraffics); err != nil {
+			return err
 		}
-	}()
-	err = s.addInboundTraffic(tx, inboundTraffics)
-	if err != nil {
-		return false, false, err
-	}
-	err = s.addClientTraffic(tx, clientTraffics)
-	if err != nil {
-		return false, false, err
-	}
-
-	needRestart0, count, err := s.autoRenewClients(tx)
-	if err != nil {
-		logger.Warning("Error in renew clients:", err)
-	} else if count > 0 {
-		logger.Debugf("%v clients renewed", count)
-	}
-
-	disabledClientsCount := int64(0)
-	needRestart1, count, err := s.disableInvalidClients(tx)
-	if err != nil {
-		logger.Warning("Error in disabling invalid clients:", err)
-	} else if count > 0 {
-		logger.Debugf("%v clients disabled", count)
-		disabledClientsCount = count
-	}
-
-	needRestart2, count, err := s.disableInvalidInbounds(tx)
-	if err != nil {
-		logger.Warning("Error in disabling invalid inbounds:", err)
-	} else if count > 0 {
-		logger.Debugf("%v inbounds disabled", count)
-	}
-	return needRestart0 || needRestart1 || needRestart2, disabledClientsCount > 0, nil
+		if err := s.addClientTraffic(tx, clientTraffics); err != nil {
+			return err
+		}
+		if err := new(OutboundService).addOutboundTraffic(tx, inboundTraffics); err != nil {
+			return err
+		}
+		renew, _, err := s.autoRenewClients(tx)
+		if err != nil {
+			return err
+		}
+		users, count, err := s.disableInvalidClients(tx)
+		if err != nil {
+			return err
+		}
+		inbounds, _, err := s.disableInvalidInbounds(tx)
+		restart, disabled = renew || users || inbounds, count > 0
+		return err
+	})
+	return restart, disabled, err
 }
 
 func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic) error {
@@ -1402,9 +1407,12 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 		emails = append(emails, traffic.Email)
 	}
 	dbClientTraffics := make([]*xray.ClientTraffic, 0, len(traffics))
-	err = tx.Model(xray.ClientTraffic{}).Where("email IN (?)", emails).Find(&dbClientTraffics).Error
-	if err != nil {
-		return err
+	for start := 0; start < len(emails); start += 500 {
+		var chunk []*xray.ClientTraffic
+		if err := tx.Model(xray.ClientTraffic{}).Where("email IN (?)", emails[start:min(start+500, len(emails))]).Find(&chunk).Error; err != nil {
+			return err
+		}
+		dbClientTraffics = append(dbClientTraffics, chunk...)
 	}
 
 	// Avoid empty slice error
@@ -1442,14 +1450,13 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	}
 
 	// Set onlineUsers
-	p.SetOnlineClients(onlineClients)
-
-	err = tx.Save(dbClientTraffics).Error
-	if err != nil {
-		logger.Warning("AddClientTraffic update data ", err)
+	if p != nil {
+		p.SetOnlineClients(onlineClients)
 	}
-
-	return nil
+	if err := recordUsage(tx, time.Now().Format("2006-01-02"), dbClientTraffics, trafficByEmail); err != nil {
+		return err
+	}
+	return tx.Session(&gorm.Session{CreateBatchSize: 200}).Save(dbClientTraffics).Error
 }
 
 func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.ClientTraffic) ([]*xray.ClientTraffic, error) {
@@ -1804,9 +1811,10 @@ func (s *InboundService) AddClientStat(tx *gorm.DB, inboundId int, client *model
 	clientTraffic.Up = 0
 	clientTraffic.Down = 0
 	clientTraffic.Reset = client.Reset
-	result := tx.Create(&clientTraffic)
-	err := result.Error
-	return err
+	if err := tx.Create(&clientTraffic).Error; err != nil {
+		return err
+	}
+	return recordChange(tx, clientTraffic.Id, "created")
 }
 
 func (s *InboundService) UpdateClientStat(tx *gorm.DB, email string, client *model.Client) error {
@@ -1819,8 +1827,18 @@ func (s *InboundService) UpdateClientStat(tx *gorm.DB, email string, client *mod
 			"expiry_time": client.ExpiryTime,
 			"reset":       client.Reset,
 		})
-	err := result.Error
-	return err
+	if result.Error != nil || result.RowsAffected == 0 {
+		return result.Error
+	}
+	var row xray.ClientTraffic
+	if err := tx.Where("email=?", client.Email).First(&row).Error; err != nil {
+		return err
+	}
+	action := "updated"
+	if !client.Enable {
+		action = "disabled"
+	}
+	return recordChange(tx, row.Id, action)
 }
 
 func (s *InboundService) UpdateClientIPs(tx *gorm.DB, oldEmail string, newEmail string) error {
@@ -2416,7 +2434,7 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 			return err
 		}
 
-		oldClients := oldSettings["clients"].([]any)
+		oldClients, _ := oldSettings["clients"].([]any)
 		var newClients []any
 		for _, client := range oldClients {
 			deplete := false

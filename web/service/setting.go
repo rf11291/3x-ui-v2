@@ -25,6 +25,8 @@ import (
 var xrayTemplateConfig string
 
 var defaultValueMap = map[string]string{
+	"subDeviceLimit": "0",
+	"panelCaption":   "", "panelCompact": "true", "panelAllowed": "",
 	"xrayTemplateConfig":          xrayTemplateConfig,
 	"webListen":                   "",
 	"webDomain":                   "",
@@ -299,6 +301,12 @@ func (s *SettingService) SetListen(ip string) error {
 	return s.setString("webListen", ip)
 }
 
+func (s *SettingService) PanelAccess() (string, error) { return s.getString("panelAllowed") }
+func (s *SettingService) LoginStyle() (string, bool) {
+	title, _ := s.getString("panelCaption")
+	compact, _ := s.getBool("panelCompact")
+	return title, compact
+}
 func (s *SettingService) GetWebDomain() (string, error) {
 	return s.getString("webDomain")
 }
@@ -525,6 +533,7 @@ func (s *SettingService) GetSubJsonPath() (string, error) {
 	return s.getString("subJsonPath")
 }
 
+func (s *SettingService) GetSubDeviceLimit() (int, error) { return s.getInt("subDeviceLimit") }
 func (s *SettingService) GetSubDomain() (string, error) {
 	return s.getString("subDomain")
 }

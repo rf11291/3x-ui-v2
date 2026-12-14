@@ -10,6 +10,10 @@
             </template>
         </a-setting-list-item>
         <a-setting-list-item paddings="small">
+          <template #title>{{ i18n "deviceLimit" }}</template>
+          <template #control><a-input-number v-model.number="allSetting.subDeviceLimit" :min="0" :max="1000"></a-input-number></template>
+        </a-setting-list-item>
+        <a-setting-list-item paddings="small">
             <template #title>JSON Subscription</template>
             <template #description>{{ i18n
                 "pages.settings.subJsonEnable"}}</template>

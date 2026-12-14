@@ -52,7 +52,7 @@ func runWebServer() {
 	}
 
 	var server *web.Server
-	server = web.NewServer()
+	server = web.NewServer(sub.SingleClash)
 	global.SetWebServer(server)
 	err = server.Start()
 	if err != nil {
@@ -92,7 +92,7 @@ func runWebServer() {
 				logger.Debug("Error stopping sub server:", err)
 			}
 
-			server = web.NewServer()
+			server = web.NewServer(sub.SingleClash)
 			global.SetWebServer(server)
 			err = server.Start()
 			if err != nil {
@@ -194,6 +194,11 @@ func showSetting(show bool) {
 
 		fmt.Println("hasDefaultCredential:", hasDefaultCredential)
 		fmt.Println("port:", port)
+		if enabled, _ := settingService.GetSubEnable(); enabled {
+			if subPort, err := settingService.GetSubPort(); err == nil {
+				fmt.Println("subPort:", subPort)
+			}
+		}
 		fmt.Println("webBasePath:", webBasePath)
 	}
 }

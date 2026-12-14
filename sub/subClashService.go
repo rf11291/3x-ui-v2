@@ -5,7 +5,8 @@ import (
 	"strings"
 
 	"github.com/goccy/go-json"
-	yaml "github.com/goccy/go-yaml"
+	"go.yaml.in/yaml/v3"
+	"strconv"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/logger"
@@ -63,14 +64,6 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 		if clients == nil {
 			continue
 		}
-		if len(inbound.Listen) > 0 && inbound.Listen[0] == '@' {
-			listen, port, streamSettings, err := s.SubService.getFallbackMaster(inbound.Listen, inbound.StreamSettings)
-			if err == nil {
-				inbound.Listen = listen
-				inbound.Port = port
-				inbound.StreamSettings = streamSettings
-			}
-		}
 		for _, client := range clients {
 			if client.SubID == subId {
 				clientTraffics = append(clientTraffics, s.SubService.getClientTraffics(inbound.ClientStats, client.Email))
@@ -105,6 +98,7 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 		}
 	}
 
+	nameProxies(proxies)
 	proxyNames := make([]string, 0, len(proxies)+1)
 	for _, proxy := range proxies {
 		if name, ok := proxy["name"].(string); ok && name != "" {
@@ -157,27 +151,54 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 }
 
 func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client, host string) []map[string]any {
+	return s.proxiesForEndpoint(inbound, client, host, -1)
+}
+
+func (s *SubClashService) proxiesForEndpoint(inbound *model.Inbound, client model.Client, host string, index int) []map[string]any {
+	if strings.HasPrefix(inbound.Listen, "@") {
+		copyIB := *inbound
+		var err error
+		copyIB.Listen, copyIB.Port, copyIB.StreamSettings, err = s.SubService.getFallbackMaster(inbound.Listen, inbound.StreamSettings)
+		if err != nil || copyIB.Port == 0 {
+			return nil
+		}
+		inbound = &copyIB
+	}
 	stream := s.streamData(inbound.StreamSettings)
-	externalProxies, ok := stream["externalProxy"].([]any)
-	if !ok || len(externalProxies) == 0 {
-		externalProxies = []any{map[string]any{
-			"forceTls": "same",
-			"dest":     host,
-			"port":     float64(inbound.Port),
-			"remark":   "",
-		}}
+	if stream == nil && inbound.StreamSettings != "" {
+		return nil
+	}
+	if stream == nil {
+		stream = map[string]any{}
+	}
+	externalProxies, _ := stream["externalProxy"].([]any)
+	if len(externalProxies) == 0 {
+		resolver := *s.SubService
+		resolver.address = host
+		externalProxies = []any{map[string]any{"dest": resolver.resolveInboundAddress(inbound), "port": inbound.Port}}
 	}
 	delete(stream, "externalProxy")
 
 	proxies := make([]map[string]any, 0, len(externalProxies))
-	for _, ep := range externalProxies {
-		extPrxy := ep.(map[string]any)
+	for i, ep := range externalProxies {
+		if index >= 0 && i != index {
+			continue
+		}
+		extPrxy, ok := ep.(map[string]any)
+		if !ok {
+			continue
+		}
 		workingInbound := *inbound
-		workingInbound.Listen = extPrxy["dest"].(string)
-		workingInbound.Port = int(extPrxy["port"].(float64))
+		dest, _ := extPrxy["dest"].(string)
+		workingInbound.Listen = strings.Trim(strings.TrimSpace(dest), "[]")
+		port, err := strconv.Atoi(fmt.Sprint(extPrxy["port"]))
+		if err != nil || port < 1 || port > 65535 || workingInbound.Listen == "" || strings.ContainsAny(workingInbound.Listen, " /@?#\r\n\t") {
+			continue
+		}
+		workingInbound.Port = port
 		workingStream := cloneMap(stream)
-
-		switch extPrxy["forceTls"].(string) {
+		force, _ := extPrxy["forceTls"].(string)
+		switch force {
 		case "tls":
 			if workingStream["security"] != "tls" {
 				workingStream["security"] = "tls"
@@ -191,7 +212,8 @@ func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client
 			}
 		}
 
-		proxy := s.buildProxy(&workingInbound, client, workingStream, extPrxy["remark"].(string))
+		remark, _ := extPrxy["remark"].(string)
+		proxy := s.buildProxy(&workingInbound, client, workingStream, remark)
 		if len(proxy) > 0 {
 			proxies = append(proxies, proxy)
 		}
@@ -204,6 +226,9 @@ func (s *SubClashService) buildProxy(inbound *model.Inbound, client model.Client
 	// applySecurity don't fit. IsHysteria also covers the literal
 	// "hysteria2" protocol string (#4081).
 	if model.IsHysteria(inbound.Protocol) {
+		if client.Auth == "" {
+			return nil
+		}
 		return s.buildHysteriaProxy(inbound, client, extraRemark)
 	}
 
@@ -215,6 +240,26 @@ func (s *SubClashService) buildProxy(inbound *model.Inbound, client model.Client
 	}
 
 	network, _ := stream["network"].(string)
+	if network == "raw" || network == "" {
+		network = "tcp"
+	}
+	security, _ := stream["security"].(string)
+	if mask, ok := stream["finalmask"].(map[string]any); ok {
+		for _, kind := range []string{"tcp", "udp"} {
+			if entries, _ := mask[kind].([]any); len(entries) > 0 {
+				return nil
+			}
+		}
+	}
+	if network == "xhttp" && inbound.Protocol != model.VLESS {
+		return nil
+	}
+	if inbound.Protocol == model.Trojan && (client.Password == "" || (security != "tls" && security != "reality")) {
+		return nil
+	}
+	if (inbound.Protocol == model.VLESS || inbound.Protocol == model.VMESS) && client.ID == "" {
+		return nil
+	}
 	if !s.applyTransport(proxy, network, stream) {
 		return nil
 	}
@@ -233,7 +278,7 @@ func (s *SubClashService) buildProxy(inbound *model.Inbound, client model.Client
 		proxy["type"] = "vless"
 		proxy["uuid"] = client.ID
 		if client.Flow != "" && network == "tcp" {
-			proxy["flow"] = client.Flow
+			proxy["flow"] = strings.TrimSuffix(client.Flow, "-udp443")
 		}
 		var inboundSettings map[string]any
 		json.Unmarshal([]byte(inbound.Settings), &inboundSettings)
@@ -253,17 +298,36 @@ func (s *SubClashService) buildProxy(inbound *model.Inbound, client model.Client
 			return nil
 		}
 		proxy["cipher"] = method
-		if strings.HasPrefix(method, "2022") {
-			if serverPassword, ok := inboundSettings["password"].(string); ok && serverPassword != "" {
-				proxy["password"] = fmt.Sprintf("%s:%s", serverPassword, client.Password)
-			}
+		if network != "tcp" || (security != "" && security != "none") {
+			return nil
 		}
-		proxy["password"] = xray.NormalizeShadowsocksPassword(method, proxy["password"].(string))
+		delete(proxy, "network")
+		if size := xray.SSKeySize(method); size > 0 {
+			server, _ := inboundSettings["password"].(string)
+			server = xray.NormalizeShadowsocksPassword(method, server)
+			if !xray.ValidSSKey(method, server) {
+				return nil
+			}
+			if strings.Contains(method, "chacha20") {
+				proxy["password"] = server
+			} else {
+				key := xray.NormalizeShadowsocksPassword(method, client.Password)
+				if !xray.ValidSSKey(method, key) {
+					return nil
+				}
+				proxy["password"] = server + ":" + key
+			}
+		} else if client.Password == "" || strings.HasPrefix(method, "2022") {
+			return nil
+		}
+		if inboundSettings["network"] == "tcp" {
+			proxy["udp"] = false
+		}
+		return proxy
 	default:
 		return nil
 	}
 
-	security, _ := stream["security"].(string)
 	if !s.applySecurity(proxy, security, stream) {
 		return nil
 	}
@@ -362,10 +426,31 @@ func (s *SubClashService) applyTransport(proxy map[string]any, network string, s
 			}
 		}
 		return true
-	case "ws":
+	case "xhttp":
+		xh, _ := stream["xhttpSettings"].(map[string]any)
+		if xh["downloadSettings"] != nil {
+			return false
+		}
+		if extra, ok := xh["extra"].(map[string]any); ok {
+			for k, v := range extra {
+				xh[k] = v
+			}
+		}
+		if xh["downloadSettings"] != nil {
+			return false
+		}
+		proxy["network"] = "xhttp"
+		if opts := xhttpClashRequestOpts(xh); len(opts) > 0 {
+			proxy["xhttp-opts"] = opts
+		}
+		return true
+	case "ws", "httpupgrade":
 		proxy["network"] = "ws"
-		ws, _ := stream["wsSettings"].(map[string]any)
+		ws, _ := stream[network+"Settings"].(map[string]any)
 		wsOpts := map[string]any{}
+		if network == "httpupgrade" {
+			wsOpts["v2ray-http-upgrade"] = true
+		}
 		if ws != nil {
 			if path, ok := ws["path"].(string); ok && path != "" {
 				wsOpts["path"] = path
@@ -376,8 +461,19 @@ func (s *SubClashService) applyTransport(proxy map[string]any, network string, s
 			} else if headers, ok := ws["headers"].(map[string]any); ok {
 				host = searchHost(headers)
 			}
+			headers := map[string]any{}
+			if raw, ok := ws["headers"].(map[string]any); ok {
+				for k, v := range raw {
+					if val, ok := v.(string); ok && !strings.EqualFold(k, "host") {
+						headers[k] = val
+					}
+				}
+			}
 			if host != "" {
-				wsOpts["headers"] = map[string]any{"Host": host}
+				headers["Host"] = host
+			}
+			if len(headers) > 0 {
+				wsOpts["headers"] = headers
 			}
 		}
 		if len(wsOpts) > 0 {
@@ -389,6 +485,9 @@ func (s *SubClashService) applyTransport(proxy map[string]any, network string, s
 		grpc, _ := stream["grpcSettings"].(map[string]any)
 		grpcOpts := map[string]any{}
 		if grpc != nil {
+			if grpc["multiMode"] == true {
+				return false
+			}
 			if serviceName, ok := grpc["serviceName"].(string); ok && serviceName != "" {
 				grpcOpts["grpc-service-name"] = serviceName
 			}
@@ -411,6 +510,12 @@ func (s *SubClashService) applySecurity(proxy map[string]any, security string, s
 		proxy["tls"] = true
 		tlsSettings, _ := stream["tlsSettings"].(map[string]any)
 		if tlsSettings != nil {
+			if alpn, ok := tlsSettings["alpn"].([]any); ok && len(alpn) > 0 {
+				proxy["alpn"] = alpn
+			}
+			if tlsSettings["allowInsecure"] == true {
+				proxy["skip-cert-verify"] = true
+			}
 			if serverName, ok := tlsSettings["serverName"].(string); ok && serverName != "" {
 				proxy["servername"] = serverName
 				switch proxy["type"] {
@@ -426,12 +531,16 @@ func (s *SubClashService) applySecurity(proxy map[string]any, security string, s
 	case "reality":
 		proxy["tls"] = true
 		realitySettings, _ := stream["realitySettings"].(map[string]any)
-		if realitySettings == nil {
+		if realitySettings == nil || realitySettings["publicKey"] == nil || realitySettings["publicKey"] == "" {
 			return false
 		}
 		if serverName, ok := realitySettings["serverName"].(string); ok && serverName != "" {
 			proxy["servername"] = serverName
+			if proxy["type"] == "trojan" {
+				proxy["sni"] = serverName
+			}
 		}
+		proxy["client-fingerprint"] = "chrome"
 		// Mihomo otherwise strips hybrid key shares for legacy REALITY servers.
 		// The bundled Xray core supports X25519MLKEM768.
 		realityOpts := map[string]any{"support-x25519mlkem768": true}
@@ -476,6 +585,7 @@ func (s *SubClashService) tlsData(tData map[string]any) map[string]any {
 	tlsClientSettings, _ := tData["settings"].(map[string]any)
 	tlsData["serverName"] = tData["serverName"]
 	tlsData["alpn"] = tData["alpn"]
+	tlsData["allowInsecure"] = tlsClientSettings["allowInsecure"]
 	if fingerprint, ok := tlsClientSettings["fingerprint"].(string); ok {
 		tlsData["fingerprint"] = fingerprint
 	}
@@ -485,6 +595,9 @@ func (s *SubClashService) tlsData(tData map[string]any) map[string]any {
 func (s *SubClashService) realityData(rData map[string]any) map[string]any {
 	rDataOut := make(map[string]any, 1)
 	realityClientSettings, _ := rData["settings"].(map[string]any)
+	if key, ok := rData["publicKey"].(string); ok {
+		rDataOut["publicKey"] = key
+	}
 	if publicKey, ok := realityClientSettings["publicKey"].(string); ok {
 		rDataOut["publicKey"] = publicKey
 	}
@@ -493,6 +606,9 @@ func (s *SubClashService) realityData(rData map[string]any) map[string]any {
 	}
 	if serverNames, ok := rData["serverNames"].([]any); ok && len(serverNames) > 0 {
 		rDataOut["serverName"] = fmt.Sprint(serverNames[0])
+	}
+	if name, ok := realityClientSettings["serverName"].(string); ok && name != "" {
+		rDataOut["serverName"] = name
 	}
 	if shortIDs, ok := rData["shortIds"].([]any); ok && len(shortIDs) > 0 {
 		rDataOut["shortId"] = fmt.Sprint(shortIDs[0])

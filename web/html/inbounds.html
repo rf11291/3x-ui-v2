@@ -1,8 +1,15 @@
 {{ template "page/head_start" .}}
+<style>
+  .clash-yaml { margin:0; padding:16px; border-radius:8px; background:rgba(108,129,148,.09);
+    max-height:56vh; min-height:7em; overflow:auto; text-align:left; font:13px/1.7 ui-monospace,Consolas,monospace; }
+  .clash-yaml code { display:block; font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .clash-yaml b { color:var(--color-primary-100,#008771); font-weight:600; }
+</style>
 {{ template "page/head_end" .}}
 
 {{ template "page/body_start" .}}
 <a-layout id="app" v-cloak :class="themeSwitcher.currentTheme + ' inbounds-page'">
+  {{template "modals/clash" .}}
   <a-sidebar></a-sidebar>
   <a-layout id="content-layout">
     <a-layout-content>
@@ -181,6 +188,19 @@
                     </a-switch>
                     <a-input v-if="!enableFilter" v-model.lazy="searchKey" placeholder='{{ i18n "search" }}' autofocus
                       :style="{ maxWidth: '300px' }" :size="isMobile ? 'small' : ''"></a-input>
+                    <a-select v-if="clientGroups.length" style="width:150px;margin-inline-start:8px" v-model="clientGroup"
+                      allow-clear show-search placeholder='{{ i18n "clientGroup" }}'>
+                      <a-select-option v-for="group in clientGroups" :key="group" :value="group">[[group]]</a-select-option>
+                    </a-select>
+                    <a-popover v-if="!isMobile" trigger="click" title='{{ i18n "clientColumns" }}'>
+                      <template slot="content">
+                        <div v-for="col in optionalColumns" :key="col.scopedSlots.customRender">
+                          <a-checkbox :checked="!hiddenColumns.includes(col.scopedSlots.customRender)"
+                            @change="toggleColumn(col.scopedSlots.customRender)">[[ col.title ]]</a-checkbox>
+                        </div>
+                      </template>
+                      <a-button icon="table" style="margin-inline-start:8px" aria-label='{{ i18n "clientColumns" }}'></a-button>
+                    </a-popover>
                     <a-radio-group v-if="enableFilter" v-model="filterBy" @change="filterInbounds" button-style="solid"
                       :size="isMobile ? 'small' : ''">
                       <a-radio-button value>{{ i18n "none" }}</a-radio-button>
@@ -197,8 +217,8 @@
                     </a-radio-group>
                   </div>
                   <a-table :columns="isMobile ? mobileColumns : columns" :row-key="dbInbound => dbInbound.id"
-                    :data-source="searchedInbounds" :scroll="isMobile ? {} : { x: 1000 }"
-                    :pagination=pagination(searchedInbounds) :expand-icon-as-cell="false" :expand-row-by-click="false"
+                    :data-source="groupInbounds" :scroll="isMobile ? {} : { x: 1000 }"
+                    :pagination=pagination(groupInbounds) :expand-icon-as-cell="false" :expand-row-by-click="false"
                     :expand-icon-column-index="0" :indent-size="0"
                     :row-class-name="dbInbound => (dbInbound.isMultiUser() ? '' : 'hideExpandIcon')"
                     :style="{ marginTop: '10px' }"
@@ -218,6 +238,10 @@
                             <a-icon type="qrcode"></a-icon>
                             {{ i18n "qrCode" }}
                           </a-menu-item>
+                          <a-menu-item key="ss-check" v-if="dbInbound.isSS && dbInbound.toInbound().isSS2022">
+                            <a-icon type="safety-certificate"></a-icon>{{ i18n "ssCheck" }}
+                          </a-menu-item>
+                          <a-menu-item key="clash" v-if="dbInbound.hasLink() || dbInbound.isWireguard"><a-icon type="code"></a-icon>Clash YAML</a-menu-item>
                           <template v-if="dbInbound.isMultiUser()">
                             <a-menu-item key="addClient">
                               <a-icon type="user-add"></a-icon>
@@ -644,7 +668,7 @@
                     </template>
                     <template slot="expandedRowRender" slot-scope="record">
                       <a-table :row-key="client => client.id"
-                        :columns="isMobile ? innerMobileColumns : innerColumns"
+                        :columns="isMobile ? innerMobileColumns : visibleColumns"
                         :data-source="getInboundClients(record)"
                         :pagination=pagination(getInboundClients(record))
                         :scroll="isMobile ? {} : { x: 'max-content' }"
@@ -989,7 +1013,7 @@
   }];
 
   const innerColumns = [
-    { title: '{{ i18n "pages.inbounds.operate" }}', width: 96, scopedSlots: { customRender: 'actions' } },
+    { title: '{{ i18n "pages.inbounds.operate" }}', width: 144, scopedSlots: { customRender: 'actions' } },
     { title: '{{ i18n "pages.inbounds.enable" }}', width: 56, scopedSlots: { customRender: 'enable' } },
     { title: '{{ i18n "online" }}', width: 64, scopedSlots: { customRender: 'online' } },
     { title: '{{ i18n "pages.inbounds.client" }}', width: 150, scopedSlots: { customRender: 'client' } },
@@ -998,6 +1022,7 @@
     { title: '{{ i18n "pages.inbounds.expireDate" }}', width: 150, align: 'center', scopedSlots: { customRender: 'expiryTime' } },
   ];
 
+  const optionalColumns = innerColumns.filter(col => !['client','actions'].includes(col.scopedSlots.customRender));
   const innerMobileColumns = [{
       title: '{{ i18n "pages.inbounds.operate" }}',
       width: 10,
@@ -1037,6 +1062,10 @@
       },
       inbounds: [],
       dbInbounds: [],
+      clash: null,
+      clientGroup: undefined,
+      optionalColumns,
+      hiddenColumns: (localStorage.getItem("hiddenClientColumns") || "").split(",").filter(Boolean),
       searchKey: '',
       enableFilter: false,
       filterBy: '',
@@ -1289,7 +1318,7 @@
                     searchedSettings.clients.push(client);
                   }
                 });
-                newInbound.settings = Inbound.Settings.fromJson(inbound.protocol, searchedSettings);
+                newInbound.settings = JSON.stringify({ ...inboundSettings, ...searchedSettings });
               }
               this.searchedInbounds.push(newInbound);
             }
@@ -1317,7 +1346,7 @@
                     }
                   });
                 }
-                newInbound.settings = Inbound.Settings.fromJson(inbound.protocol, filteredSettings);
+                newInbound.settings = JSON.stringify({ ...inboundSettings, ...filteredSettings });
                 this.searchedInbounds.push(newInbound);
               }
             }
@@ -1356,6 +1385,15 @@
       },
       clickAction(action, dbInbound) {
         switch (action.key) {
+          case "ss-check": {
+            const invalid = dbInbound.ssInvalid || [];
+            if (invalid.length) this.$warning({title: '{{ i18n "ssInvalid" }}', content: invalid.map(v => v || 'Server').join(', ')});
+            else this.$message.success('{{ i18n "ssValid" }}');
+            break;
+          }
+          case "clash":
+            this.showClash(dbInbound);
+            break;
           case "qrcode":
             this.showQrcode(dbInbound.id);
             break;
@@ -1691,6 +1729,41 @@
         }
         return newDbInbound;
       },
+      showClash(row, client) {
+        const record = this.dbInbounds.find(r => r.id === row.id);
+        if (!record) return;
+        const settings = JSON.parse(record.settings || '{}');
+        const accounts = record.isWireguard ? (settings.peers || []).map((_,i) => String(i+1)) : client ? [client.email] : (settings.clients || []).map(c => c.email);
+        const endpoints = record.isWireguard ? [] : this.checkFallback(record).toInbound().stream.externalProxy || [];
+        this.clash = { id: record.id, accounts, endpoints };
+        this.loadClash(accounts[0] || '', 0);
+      },
+      closeClash() { this.clash = null; },
+      async loadClash(email, endpoint) {
+        const view = this.clash = { ...this.clash, email, endpoint, loading: true, lines: [], yaml: '', error: '' };
+        try {
+          const {data} = await axios.post('panel/api/inbounds/' + view.id + '/clash', { email, endpoint });
+          if (this.clash !== view) return;
+          if (!data.success) { view.error = data.msg; return; }
+          view.yaml = data.obj;
+          view.lines = view.yaml.trimEnd().split('\n').map(line => {
+            const key = line.match(/^\s*(?:- )?[\w-]+:(?=\s|$)/)?.[0] || '';
+            return { key, value: line.slice(key.length) };
+          });
+        } catch { view.error = '{{ i18n "somethingWentWrong" }}'; }
+        finally { view.loading = false; }
+      },
+      async copyClash() {
+        const yaml = this.clash?.yaml;
+        if (!yaml) return;
+        try {
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(yaml);
+          else if (!await ClipboardManager.copyText(yaml)) throw Error();
+        } catch {
+          if (!await ClipboardManager.copyText(yaml)) return this.$message.error('{{ i18n "somethingWentWrong" }}');
+        }
+        this.$message.success('{{ i18n "copied" }}');
+      },
       showQrcode(dbInboundId, client) {
         dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
         newDbInbound = this.checkFallback(dbInbound);
@@ -1761,10 +1834,15 @@
           await this.getDBInbounds();
         }
       },
+      toggleColumn(id) {
+        this.hiddenColumns = this.hiddenColumns.includes(id) ? this.hiddenColumns.filter(v => v !== id) : [...this.hiddenColumns, id];
+        localStorage.setItem('hiddenClientColumns', this.hiddenColumns.join(','));
+      },
       getInboundClients(dbInbound) {
         if (!dbInbound) return null;
         const inbound = dbInbound.toInbound();
-        return inbound && inbound.clients ? inbound.clients : null;
+        const rows = inbound?.clients || [];
+        return this.clientGroup ? rows.filter(c => c.group === this.clientGroup) : rows;
       },
       resetClientTraffic(client, dbInboundId, confirmation = true) {
         if (confirmation) {
@@ -2203,6 +2281,15 @@
       });
     },
     computed: {
+      clientGroups() {
+        return [...new Set(this.dbInbounds.flatMap(row => row.toInbound().clients?.map(c => c.group) || []).filter(Boolean))].sort();
+      },
+      groupInbounds() {
+        return this.clientGroup ? this.searchedInbounds.filter(row => this.getInboundClients(row).length) : this.searchedInbounds;
+      },
+      visibleColumns() {
+        return innerColumns.filter(col => !this.hiddenColumns.includes(col.scopedSlots.customRender));
+      },
       total() {
         let down = 0,
           up = 0,

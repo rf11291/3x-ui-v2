@@ -13,7 +13,7 @@ import (
 // DomainValidatorMiddleware returns a Gin middleware that validates the request domain.
 // It extracts the host from the request, strips any port number, and compares it
 // against the configured domain. Requests from unauthorized domains are rejected
-// with HTTP 403 Forbidden status.
+// with HTTP 404 Not Found status.
 func DomainValidatorMiddleware(domain string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		host := c.Request.Host
@@ -21,8 +21,8 @@ func DomainValidatorMiddleware(domain string) gin.HandlerFunc {
 			host, _, _ = net.SplitHostPort(c.Request.Host)
 		}
 
-		if host != domain {
-			c.AbortWithStatus(http.StatusForbidden)
+		if !strings.EqualFold(host, domain) {
+			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
 

@@ -5,6 +5,10 @@
     <a-icon :style="{ fontSize: '22px', marginInlineStart: '14px' }" class="normal-icon" type="qrcode"
       v-if="record.hasLink()" @click="showQrcode(record.id,client);"></a-icon>
   </a-tooltip>
+  <a-tooltip title="Clash YAML" v-if="record.hasLink()">
+    <a-icon type="code" class="normal-icon" style="font-size:22px" role="button" aria-label="Clash YAML"
+      tabindex="0" @click="showClash(record,client)" @keydown.enter="showClash(record,client)"></a-icon>
+  </a-tooltip>
   <a-tooltip>
     <template slot="title">{{ i18n "pages.client.edit" }}</template>
     <a-icon :style="{ fontSize: '22px' }" class="normal-icon" type="edit"
@@ -159,6 +163,7 @@
         <a-icon :style="{ fontSize: '14px' }" type="qrcode"></a-icon>
         {{ i18n "qrCode" }}
       </a-menu-item>
+      <a-menu-item v-if="record.hasLink()" @click="showClash(record,client)"><a-icon type="code"></a-icon>Clash YAML</a-menu-item>
       <a-menu-item @click="openEditClient(record.id,client);">
         <a-icon :style="{ fontSize: '14px' }" type="edit"></a-icon>
         {{ i18n "pages.client.edit" }}

@@ -1,9 +1,11 @@
 package xray
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"strings"
+	"sync"
 )
 
 // NormalizeShadowsocksPassword preserves the effective key used by the legacy
@@ -68,4 +70,44 @@ func normalizeShadowsocksKey(settings map[string]any, method string) bool {
 	}
 	settings["password"] = normalized
 	return true
+}
+
+func SSKeySize(method string) int {
+	switch method {
+	case "2022-blake3-aes-128-gcm":
+		return 16
+	case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+		return 32
+	}
+	return 0
+}
+
+func ValidSSKey(method, key string) bool {
+	n := SSKeySize(method)
+	raw, err := base64.StdEncoding.Strict().DecodeString(key)
+	return n > 0 && err == nil && len(raw) == n && base64.StdEncoding.EncodeToString(raw) == key
+}
+
+// A multitenant AES inbound must never become a single-user server when
+// the last user is disabled. This random identity is runtime-only.
+var lockedSSKey = sync.OnceValue(func() []byte {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	return key
+})
+
+func LockEmptySS(settings map[string]any) {
+	method, _ := settings["method"].(string)
+	n := SSKeySize(method)
+	if n == 0 || !strings.Contains(method, "-aes-") {
+		return
+	}
+	clients, exists := settings["clients"]
+	if !exists {
+		clients = settings["users"]
+	}
+	if list, _ := clients.([]any); len(list) > 0 {
+		return
+	}
+	settings["clients"] = []any{map[string]any{"email": "/locked", "password": base64.StdEncoding.EncodeToString(lockedSSKey()[:n])}}
 }

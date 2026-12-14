@@ -105,6 +105,7 @@
             <template #description>{{ i18n "pages.settings.privateKeyPathDesc"}}</template>
             <template #control>
                 <a-input type="text" v-model="allSetting.webKeyFile"></a-input>
+                <a-button style="margin-top:8px" icon="reload" @click="reloadCerts">{{ i18n "certReload" }}</a-button>
             </template>
         </a-setting-list-item>
     </a-collapse-panel>

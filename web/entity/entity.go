@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"math"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -20,6 +21,11 @@ type Msg struct {
 
 // AllSetting contains all configuration settings for the 3x-ui panel including web server, Telegram bot, and subscription settings.
 type AllSetting struct {
+	SubDeviceLimit int    `json:"subDeviceLimit" form:"subDeviceLimit"`
+	PanelCaption   string `json:"panelCaption" form:"panelCaption"`
+	PanelCompact   bool   `json:"panelCompact" form:"panelCompact"`
+	PanelAllowed   string `json:"panelAllowed" form:"panelAllowed"`
+
 	// Web server settings
 	WebListen     string `json:"webListen" form:"webListen"`         // Web server listen IP address
 	WebDomain     string `json:"webDomain" form:"webDomain"`         // Web server domain for domain validation
@@ -116,6 +122,15 @@ type AllSetting struct {
 
 // CheckValid validates all settings in the AllSetting struct, checking IP addresses, ports, SSL certificates, and other configuration values.
 func (s *AllSetting) CheckValid() error {
+	if s.SubDeviceLimit < 0 || s.SubDeviceLimit > 1000 {
+		return common.NewError("device limit must be between 0 and 1000")
+	}
+	if _, err := AdminNetworks(s.PanelAllowed); err != nil {
+		return err
+	}
+	if len(s.PanelCaption) > 120 {
+		return common.NewError("login title too long")
+	}
 	linkAddress, err := ParseSubscriptionLinkAddress(s.SubLinkDomain)
 	if err != nil {
 		return err
@@ -198,4 +213,23 @@ func (s *AllSetting) CheckValid() error {
 	}
 
 	return nil
+}
+
+func AdminNetworks(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.FieldsFunc(raw, func(c rune) bool { return c == ',' || c == ' ' || c == '\n' || c == '\r' || c == '\t' }) {
+		if addr, err := netip.ParseAddr(part); err == nil {
+			out = append(out, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+			continue
+		}
+		block, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, common.NewError("invalid admin IP or CIDR: ", part)
+		}
+		out = append(out, block.Masked())
+	}
+	if len(out) == 0 && strings.TrimSpace(raw) != "" {
+		return nil, common.NewError("empty admin network list")
+	}
+	return out, nil
 }

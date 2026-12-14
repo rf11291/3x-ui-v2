@@ -81,7 +81,7 @@
                 case Protocols.TROJAN:
                     return clients.push(new Inbound.TrojanSettings.Trojan());
                 case Protocols.SHADOWSOCKS:
-                    return clients.push(new Inbound.ShadowsocksSettings.Shadowsocks(clients[0].method, RandomUtil
+                    return clients.push(new Inbound.ShadowsocksSettings.Shadowsocks(clients[0]?.method || "", RandomUtil
                         .randomShadowsocksPassword(inbound.settings.method)));
                 case Protocols.HYSTERIA:
                     return clients.push(new Inbound.HysteriaSettings.Hysteria());

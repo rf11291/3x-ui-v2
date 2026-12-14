@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"sync"
 
@@ -97,13 +98,15 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		return nil, err
 	}
 
+	_, _, _ = s.inboundService.AddTraffic(nil, nil)
+	return s.buildConfig(templateConfig)
+}
+func (s *XrayService) buildConfig(templateConfig string) (*xray.Config, error) {
 	xrayConfig := &xray.Config{}
-	err = json.Unmarshal([]byte(templateConfig), xrayConfig)
+	err := json.Unmarshal([]byte(templateConfig), xrayConfig)
 	if err != nil {
 		return nil, err
 	}
-
-	_, _, _ = s.inboundService.AddTraffic(nil, nil)
 
 	inbounds, err := s.inboundService.GetAllInbounds()
 	if err != nil {
@@ -117,6 +120,9 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		settings := map[string]any{}
 		json.Unmarshal([]byte(inbound.Settings), &settings)
 		clients, ok := settings["clients"].([]any)
+		if inbound.Protocol == "shadowsocks" && !ok && settings["users"] == nil {
+			ok = true
+		}
 		if ok {
 			// Fast O(N) lookup map for client traffic enablement
 			clientStats := inbound.ClientStats
@@ -159,6 +165,9 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 			}
 
 			settings["clients"] = final_clients
+			if inbound.Protocol == "shadowsocks" {
+				xray.LockEmptySS(settings)
+			}
 			modifiedSettings, err := json.MarshalIndent(settings, "", "  ")
 			if err != nil {
 				return nil, err
@@ -232,21 +241,49 @@ func (s *XrayService) RestartXray(isForce bool) error {
 		return err
 	}
 
+	var previous *xray.Config
 	if s.IsXrayRunning() {
-		if !isForce && p.GetConfig().Equals(xrayConfig) && !isNeedXrayRestart.Load() {
-			logger.Debug("It does not need to restart Xray")
+		previous = p.GetConfig()
+		if !isForce && previous.Equals(xrayConfig) && !isNeedXrayRestart.Load() {
 			return nil
 		}
-		p.Stop()
 	}
+	return applyCoreConfig(previous, xrayConfig, func() error {
+		return xray.TestConfig(xray.GetBinaryPath(), xrayConfig)
+	}, func() error { return p.Stop() }, func(cfg *xray.Config) error {
+		p = xray.NewProcess(cfg)
+		result = ""
+		if err := p.Start(); err != nil {
+			return err
+		}
+		if err := waitXrayReady(p); err != nil {
+			if p.IsRunning() {
+				return errors.Join(err, p.Stop())
+			}
+			return err
+		}
+		return nil
+	})
+}
 
-	p = xray.NewProcess(xrayConfig)
-	result = ""
-	err = p.Start()
-	if err != nil {
+// Always validate before relinquishing a live listener. A bind race or an
+// early exit after validation must restore the last working process/config.
+func applyCoreConfig(previous, next *xray.Config, check, stop func() error, start func(*xray.Config) error) error {
+	if previous == nil {
+		return start(next)
+	}
+	if err := check(); err != nil {
 		return err
 	}
-
+	if err := stop(); err != nil {
+		return err
+	}
+	if err := start(next); err != nil {
+		if restoreErr := start(previous); restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("xray rollback failed: %w", restoreErr))
+		}
+		return fmt.Errorf("previous Xray configuration restored: %w", err)
+	}
 	return nil
 }
 

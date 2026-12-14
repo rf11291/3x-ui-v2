@@ -121,10 +121,8 @@
       <tr v-if="inbound.isSS2022">
         <td>{{ i18n "password" }}</td>
         <td>
-          <a-tooltip :title="[[ inbound.settings.password  ]]">
-            <a-tag class="info-large-tag">[[ inbound.settings.password
-              ]]</a-tag>
-          </a-tooltip>
+          <code style="overflow-wrap:anywhere">[[ dbInbound.ssKeys && dbInbound.ssKeys[''] || inbound.settings.password ]]</code>
+          <a-button size="small" icon="copy" @click="copy(dbInbound.ssKeys && dbInbound.ssKeys[''] || inbound.settings.password)"></a-button>
         </td>
       </tr>
       <tr>
@@ -171,10 +169,8 @@
         <tr v-if="infoModal.clientSettings.password">
           <td>{{ i18n "password" }}</td>
           <td>
-            <a-tooltip :title="[[ infoModal.clientSettings.password  ]]">
-              <a-tag class="info-large-tag">[[
-                infoModal.clientSettings.password ]]</a-tag>
-            </a-tooltip>
+            <code style="overflow-wrap:anywhere">[[ displayPassword ]]</code>
+            <a-button size="small" icon="copy" @click="copy(displayPassword)"></a-button>
           </td>
         </tr>
         <tr>
@@ -272,6 +268,22 @@
           </td>
         </tr>
       </table>
+      <a-collapse v-if="infoModal.history" :bordered="false">
+        <a-collapse-panel key="usage" header='{{ i18n "usageHistory" }}'>
+          <div v-if="!infoModal.history.usage.length">—</div>
+          <div v-for="day in infoModal.history.usage" :key="day.day">
+            [[ day.day ]] · ↑ [[ SizeFormatter.sizeFormat(day.up) ]] ↓ [[ SizeFormatter.sizeFormat(day.down) ]]
+            <a-progress :percent="(day.up+day.down)*100/peakTraffic" :show-info="false" size="small"></a-progress>
+          </div>
+        </a-collapse-panel>
+        <a-collapse-panel key="changes" header='{{ i18n "changeHistory" }}'>
+          <div v-for="entry in infoModal.history.changes">[[ new Date(entry.at).toLocaleString() ]] · [[ entry.action ]]</div>
+          <div v-if="!infoModal.history.changes.length">—</div>
+          <div v-if="infoModal.history.devices">{{ i18n "deviceCount" }} [[ infoModal.history.devices ]]
+            <a-popconfirm title='{{ i18n "resetDevices" }}' @confirm="infoModal.loadHistory(true)"><a-button size="small">{{ i18n "reset" }}</a-button></a-popconfirm>
+          </div>
+        </a-collapse-panel>
+      </a-collapse>
       <table :style="{ display: 'inline-table', marginBlock: '10px', width: '100%', textAlign: 'center' }">
         <tr>
           <th>{{ i18n "remained" }}</th>
@@ -628,6 +640,14 @@
     inbound: new Inbound(),
     dbInbound: new DBInbound(),
     clientSettings: null,
+    history: null,
+    async loadHistory(reset = false) {
+      const client = this.clientSettings;
+      if (!client?.email) return;
+      const path = "panel/api/inbounds/" + this.dbInbound.id + (reset ? "/resetDevices" : "/history");
+      const result = await HttpUtil.post(path, { email: client.email });
+      if (result.success && this.clientSettings === client) this.history = result.obj;
+    },
     clientStats: [],
     upStats: 0,
     downStats: 0,
@@ -644,6 +664,8 @@
       this.inbound = dbInbound.toInbound();
       this.dbInbound = new DBInbound(dbInbound);
       this.clientSettings = this.inbound.clients ? this.inbound.clients[index] : null;
+      this.history = null;
+      this.loadHistory();
       this.isExpired = this.inbound.clients ? this.inbound.isExpiry(index) : this.dbInbound.isExpiry;
       this.clientStats = this.inbound.clients ? (this.dbInbound.clientStats.find(row => row.email === this
         .clientSettings.email) || null) : null;
@@ -656,7 +678,7 @@
           Protocols.SHADOWSOCKS
         ].includes(this.inbound.protocol)
       ) {
-        if (app.ipLimitEnable && this.clientSettings.limitIp) {
+        if (app.ipLimitEnable && this.clientSettings?.limitIp) {
           refreshIPs(this.clientStats.email).then((result) => {
             this.clientIps = result.text;
             this.clientIpsArray = result.array;
@@ -730,6 +752,14 @@
 
         return expired || exhausted;
       },
+    },
+    computed: {
+      displayPassword() {
+        const c = infoModal.clientSettings;
+        const keys = infoModal.dbInbound.ssKeys || {};
+        return c && (Object.hasOwn(keys,c.email) ? keys[c.email] : c.password);
+      },
+      peakTraffic() { return Math.max(1, ...(infoModal.history?.usage || []).map(v => v.up + v.down)); },
     },
     methods: {
       formatIpInfo(ipInfo) {

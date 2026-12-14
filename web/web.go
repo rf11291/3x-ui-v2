@@ -4,7 +4,7 @@ package web
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/sha256"
 	"embed"
 	"html/template"
 	"io"
@@ -20,6 +20,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/util/common"
 	"github.com/mhsanaei/3x-ui/v2/web/controller"
+	"github.com/mhsanaei/3x-ui/v2/web/entity"
 	"github.com/mhsanaei/3x-ui/v2/web/job"
 	"github.com/mhsanaei/3x-ui/v2/web/locale"
 	"github.com/mhsanaei/3x-ui/v2/web/middleware"
@@ -93,8 +94,9 @@ func EmbeddedAssets() embed.FS {
 
 // Server represents the main web server for the 3x-ui panel with controllers, services, and scheduled jobs.
 type Server struct {
-	httpServer *http.Server
-	listener   net.Listener
+	renderClash controller.ClashRenderer
+	httpServer  *http.Server
+	listener    net.Listener
 
 	index *controller.IndexController
 	panel *controller.XUIController
@@ -115,11 +117,12 @@ type Server struct {
 }
 
 // NewServer creates a new web server instance with a cancellable context.
-func NewServer() *Server {
+func NewServer(render controller.ClashRenderer) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{
-		ctx:    ctx,
-		cancel: cancel,
+		renderClash: render,
+		ctx:         ctx,
+		cancel:      cancel,
 	}
 }
 
@@ -172,7 +175,7 @@ func (s *Server) getHtmlTemplate(funcMap template.FuncMap) (*template.Template, 
 
 // initRouter initializes Gin, registers middleware, templates, static
 // assets, controllers and returns the configured engine.
-func (s *Server) initRouter() (*gin.Engine, error) {
+func (s *Server) initRouter(directTLS bool) (*gin.Engine, error) {
 	if config.IsDebug() {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -182,6 +185,15 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	}
 
 	engine := gin.Default()
+	raw, err := s.settingService.PanelAccess()
+	if err != nil {
+		return nil, err
+	}
+	allowed, err := entity.AdminNetworks(raw)
+	if err != nil {
+		return nil, err
+	}
+	engine.Use(middleware.PanelAccess(allowed))
 
 	webDomain, err := s.settingService.GetWebDomain()
 	if err != nil {
@@ -204,20 +216,23 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	engine.Use(gzip.Gzip(gzip.DefaultCompression))
 	assetsBasePath := basePath + "assets/"
 
-	store := cookie.NewStore(secret)
+	key := sha256.Sum256(append([]byte("panel session encryption:"), secret...))
+	store := cookie.NewStore(secret, key[:])
 	// Configure default session cookie options, including expiration (MaxAge)
 	sessionOptions := sessions.Options{
 		Path:     basePath,
 		HttpOnly: true,
+		Secure:   directTLS,
 		SameSite: http.SameSiteLaxMode,
 	}
 	if sessionMaxAge, err := s.settingService.GetSessionMaxAge(); err == nil && sessionMaxAge > 0 {
 		sessionOptions.MaxAge = sessionMaxAge * 60 // minutes -> seconds
 	}
 	store.Options(sessionOptions)
-	engine.Use(sessions.Sessions("3x-ui", store))
+	engine.Use(sessions.Sessions("session", store))
 	engine.Use(func(c *gin.Context) {
 		c.Set("base_path", basePath)
+		c.Set("asset_version", AssetVersion())
 	})
 	engine.Use(func(c *gin.Context) {
 		uri := c.Request.RequestURI
@@ -270,7 +285,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 
 	s.index = controller.NewIndexController(g)
 	s.panel = controller.NewXUIController(g)
-	s.api = controller.NewAPIController(g, s.customGeoService)
+	s.api = controller.NewAPIController(g, s.customGeoService, s.renderClash)
 
 	// Initialize WebSocket hub
 	s.wsHub = websocket.NewHub()
@@ -280,11 +295,6 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	s.ws = controller.NewWebSocketController(s.wsHub)
 	// Register WebSocket route with basePath (g already has basePath prefix)
 	g.GET("/ws", s.ws.HandleWebSocket)
-
-	// Chrome DevTools endpoint for debugging web apps
-	engine.GET("/.well-known/appspecific/com.chrome.devtools.json", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{})
-	})
 
 	// Add a catch-all route to handle undefined paths and return 404
 	engine.NoRoute(func(c *gin.Context) {
@@ -297,6 +307,15 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 // startTask schedules background jobs (Xray checks, traffic jobs, cron
 // jobs) which the panel relies on for periodic maintenance and monitoring.
 func (s *Server) startTask() {
+	checkCerts := func() {
+		for _, warning := range network.CertificateWarnings(time.Now()) {
+			logger.Warning(warning)
+			if s.tgbotService.IsRunning() {
+				s.tgbotService.SendMsgToTgbotAdmins(warning)
+			}
+		}
+	}
+	s.cron.AddFunc("@every 1m", checkCerts)
 	s.customGeoService.EnsureOnStartup()
 	err := s.xrayService.RestartXray(true)
 	if err != nil {
@@ -326,6 +345,7 @@ func (s *Server) startTask() {
 
 	// check client ips from log file every day
 	s.cron.AddJob("@daily", job.NewClearLogsJob())
+	s.cron.AddFunc("@daily", service.PruneClientHistory)
 
 	// Inbound traffic reset jobs
 	// Run every hour
@@ -398,16 +418,15 @@ func (s *Server) Start() (err error) {
 
 	s.customGeoService = service.NewCustomGeoService()
 
-	engine, err := s.initRouter()
-	if err != nil {
-		return err
-	}
-
 	certFile, err := s.settingService.GetCertFile()
 	if err != nil {
 		return err
 	}
 	keyFile, err := s.settingService.GetKeyFile()
+	if err != nil {
+		return err
+	}
+	engine, err := s.initRouter(certFile != "" || keyFile != "")
 	if err != nil {
 		return err
 	}
@@ -424,26 +443,15 @@ func (s *Server) Start() (err error) {
 	if err != nil {
 		return err
 	}
-	if certFile != "" || keyFile != "" {
-		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-		if err == nil {
-			c := &tls.Config{
-				Certificates: []tls.Certificate{cert},
-			}
-			listener = network.NewAutoHttpsListener(listener)
-			listener = tls.NewListener(listener, c)
-			logger.Info("Web server running HTTPS on", listener.Addr())
-		} else {
-			logger.Error("Error loading certificates:", err)
-			logger.Info("Web server running HTTP on", listener.Addr())
-		}
-	} else {
-		logger.Info("Web server running HTTP on", listener.Addr())
+	listener, err = network.WithTLS(s.ctx, listener, "Panel", certFile, keyFile)
+	if err != nil {
+		return err
 	}
 	s.listener = listener
 
 	s.httpServer = &http.Server{
-		Handler: engine,
+		Handler:           engine,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute,
 	}
 
 	go func() {

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"github.com/mhsanaei/3x-ui/v2/web/network"
 	"net/http"
 
 	"github.com/mhsanaei/3x-ui/v2/web/service"
@@ -18,9 +19,9 @@ type APIController struct {
 }
 
 // NewAPIController creates a new APIController instance and initializes its routes.
-func NewAPIController(g *gin.RouterGroup, customGeo *service.CustomGeoService) *APIController {
+func NewAPIController(g *gin.RouterGroup, customGeo *service.CustomGeoService, render ClashRenderer) *APIController {
 	a := &APIController{}
-	a.initRouter(g, customGeo)
+	a.initRouter(g, customGeo, render)
 	return a
 }
 
@@ -35,14 +36,15 @@ func (a *APIController) checkAPIAuth(c *gin.Context) {
 }
 
 // initRouter sets up the API routes for inbounds, server, and other endpoints.
-func (a *APIController) initRouter(g *gin.RouterGroup, customGeo *service.CustomGeoService) {
+func (a *APIController) initRouter(g *gin.RouterGroup, customGeo *service.CustomGeoService, render ClashRenderer) {
 	// Main API group
 	api := g.Group("/panel/api")
 	api.Use(a.checkAPIAuth)
+	api.POST("/certificates/reload", func(c *gin.Context) { jsonMsg(c, I18nWeb(c, "certReload"), network.RefreshCertificates()) })
 
 	// Inbounds API
 	inbounds := api.Group("/inbounds")
-	a.inboundController = NewInboundController(inbounds)
+	a.inboundController = NewInboundController(inbounds, render)
 
 	// Server API
 	server := api.Group("/server")

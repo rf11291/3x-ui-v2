@@ -117,6 +117,9 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, int64, xray.C
 }
 
 func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) {
+	if strings.TrimSpace(subId) == "" {
+		return nil, nil
+	}
 	db := database.GetDB()
 	var inbounds []*model.Inbound
 	// allow "hysteria2" so imports stored with the literal v2 protocol
@@ -159,6 +162,10 @@ func (s *SubService) getFallbackMaster(dest string, streamSettings string) (stri
 	json.Unmarshal([]byte(streamSettings), &stream)
 	var masterStream map[string]any
 	json.Unmarshal([]byte(inbound.StreamSettings), &masterStream)
+	if stream == nil || masterStream == nil {
+		return "", 0, "", fmt.Errorf("invalid fallback stream")
+	}
+	stream["realitySettings"] = masterStream["realitySettings"]
 	stream["security"] = masterStream["security"]
 	stream["tlsSettings"] = masterStream["tlsSettings"]
 	stream["externalProxy"] = masterStream["externalProxy"]
@@ -822,8 +829,12 @@ func cloneStringMap(source map[string]string) map[string]string {
 }
 
 func (s *SubService) genRemark(inbound *model.Inbound, email string, extra string) string {
-	separationChar := string(s.remarkModel[0])
-	orderChars := s.remarkModel[1:]
+	pattern := s.remarkModel
+	if pattern == "" {
+		pattern = "-ieo"
+	}
+	separationChar := string(pattern[0])
+	orderChars := pattern[1:]
 	orders := map[byte]string{
 		'i': "",
 		'e': "",

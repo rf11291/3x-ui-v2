@@ -27,6 +27,13 @@ func (s *XraySettingService) SaveXraySetting(newXraySettings string) error {
 	if hoisted, err := EnsureStatsRouting(newXraySettings); err == nil {
 		newXraySettings = hoisted
 	}
+	candidate, err := new(XrayService).buildConfig(newXraySettings)
+	if err != nil {
+		return err
+	}
+	if err := xray.TestConfig(xray.GetBinaryPath(), candidate); err != nil {
+		return err
+	}
 	return s.SettingService.saveSetting("xrayTemplateConfig", newXraySettings)
 }
 
