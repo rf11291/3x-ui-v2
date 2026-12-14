@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,23 +16,62 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+func parseSingle(t *testing.T, text string) map[string]any {
+	t.Helper()
+	if !strings.HasPrefix(text, "- name: ") {
+		t.Fatal("the copied list item must begin with - name:")
+	}
+	var items []map[string]any
+	if err := yaml.Unmarshal([]byte(text), &items); err != nil || len(items) != 1 {
+		t.Fatalf("expected one bare proxy item: %v", err)
+	}
+	if _, ok := items[0]["proxies"]; ok {
+		t.Fatal("unexpected nested proxies section")
+	}
+	return items[0]
+}
+
+// The UI copies a list item. Only the consuming configuration supplies the key.
+func proxySection(item string) string {
+	return "proxies:\n  " + strings.ReplaceAll(strings.TrimSuffix(item, "\n"), "\n", "\n  ") + "\n"
+}
+
 func readSingle(t *testing.T, text string) map[string]any {
 	t.Helper()
-	var doc map[string][]map[string]any
-	if err := yaml.Unmarshal([]byte(text), &doc); err != nil || len(doc) != 1 || len(doc["proxies"]) != 1 {
-		t.Fatalf("expected only one proxy: %v", err)
-	}
+	proxy := parseSingle(t, text)
 	if mi := os.Getenv("MIHOMO_TEST_BINARY"); mi != "" {
 		dir := t.TempDir()
 		file := filepath.Join(dir, "config.yaml")
-		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+		if err := os.WriteFile(file, []byte(proxySection(text)), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command(mi, "-t", "-d", dir, "-f", file).CombinedOutput(); err != nil {
-			t.Fatalf("Mihomo refused %v: %s", doc["proxies"][0]["type"], out)
+			t.Fatalf("Mihomo refused %v: %s", proxy["type"], out)
 		}
 	}
-	return doc["proxies"][0]
+	return proxy
+}
+
+func TestSingleClashPasteIntoExistingList(t *testing.T) {
+	proxy := map[string]any{
+		"name": "东京: 节点 #1", "type": "ss", "cipher": "aes-256-gcm",
+		"server": "node.example", "port": 443, "password": "000123",
+	}
+	item, err := marshalSingleProxy(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseSingle(t, item); !reflect.DeepEqual(got, proxy) {
+		t.Fatal("single-node rendering changed proxy fields")
+	}
+	profile := proxySection("- name: existing\n  type: direct\n" + item)
+	var cfg ClashConfig
+	if err := yaml.Unmarshal([]byte(profile), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Proxies) != 2 || cfg.Proxies[0]["name"] != "existing" || !reflect.DeepEqual(cfg.Proxies[1], proxy) {
+		t.Fatal("the pasted proxy must be a sibling of the existing node")
+	}
 }
 
 func TestClashSelectionAndEscaping(t *testing.T) {

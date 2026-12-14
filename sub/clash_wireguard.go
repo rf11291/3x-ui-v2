@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
-	"go.yaml.in/yaml/v3"
 )
 
 // Export only the selected device's client key. Never include the interface secret.
@@ -74,6 +73,5 @@ func (s *SubClashService) wireguardNode(ib *model.Inbound, peerID, host string) 
 	if proxy["ip"] == nil && proxy["ipv6"] == nil {
 		return "", errors.New("missing peer address")
 	}
-	b, err := yaml.Marshal(map[string]any{"proxies": []map[string]any{proxy}})
-	return string(b), err
+	return marshalSingleProxy(proxy)
 }

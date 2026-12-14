@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
-	"go.yaml.in/yaml/v3"
 )
 
 func localPort(t *testing.T) int {
@@ -165,18 +164,13 @@ func TestSingleClashWithMihomo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var tree struct {
-				Proxies []M `yaml:"proxies"`
-			}
-			if err := yaml.Unmarshal([]byte(node), &tree); err != nil || len(tree.Proxies) != 1 {
-				t.Fatal("invalid single proxy")
-			}
+			proxy := parseSingle(t, node)
 			if strings.Contains(node, "PRIVATE KEY") || strings.Contains(node, "privateKey") {
 				t.Fatal("server key exposed")
 			}
 			mixed := localPort(t)
-			name := tree.Proxies[0]["name"].(string)
-			profile := node + fmt.Sprintf("mixed-port: %d\nallow-lan: false\nmode: rule\nrules:\n  - %q\n", mixed, "MATCH,"+name)
+			name := proxy["name"].(string)
+			profile := proxySection(node) + fmt.Sprintf("mixed-port: %d\nallow-lan: false\nmode: rule\nrules:\n  - %q\n", mixed, "MATCH,"+name)
 			if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(profile), 0600); err != nil {
 				t.Fatal(err)
 			}

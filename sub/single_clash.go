@@ -3,6 +3,7 @@ package sub
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -11,7 +12,7 @@ import (
 )
 
 // SingleClash renders one account without querying subscriptions (a sub ID can
-// span many clients). Return a complete one-entry proxies section for paste.
+// span many clients). The result is ready to paste into a Clash proxies list.
 func SingleClash(ib *model.Inbound, email, host string, endpoint int) (string, error) {
 	var settings service.SettingService
 	remark, err := settings.GetRemarkModel()
@@ -43,9 +44,20 @@ func (s *SubClashService) single(ib *model.Inbound, email, host string, endpoint
 	if endpoint < 0 || len(proxies) != 1 {
 		return "", errors.New("unsupported Clash transport, missing endpoint or invalid credentials")
 	}
-	one := proxies
-	nameProxies(one)
-	data, err := yaml.Marshal(map[string]any{"proxies": one})
+	nameProxies(proxies)
+	return marshalSingleProxy(proxies[0])
+}
+
+// Keep name first even when a protocol adds alphabetically earlier fields.
+// Let the YAML encoder handle quoting, multiline values and nested options.
+func marshalSingleProxy(proxy map[string]any) (string, error) {
+	type entry struct {
+		Name   string         `yaml:"name"`
+		Fields map[string]any `yaml:",inline"`
+	}
+	fields := maps.Clone(proxy)
+	delete(fields, "name")
+	data, err := yaml.Marshal([]entry{{Name: proxy["name"].(string), Fields: fields}})
 	return string(data), err
 }
 
