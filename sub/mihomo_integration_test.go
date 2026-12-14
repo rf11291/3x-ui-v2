@@ -2,6 +2,7 @@ package sub
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/tls"
@@ -64,6 +65,33 @@ func testProcess(t *testing.T, dir string, port int, binary string, argv ...stri
 	t.Fatal("listener unavailable")
 }
 
+// Mihomo binds its mixed listener before the tunnel is ready for HTTP.
+// Probe a separate local port over DIRECT, leaving the real node request
+// single-shot and subject to the MATCH rule.
+func waitMihomo(t *testing.T, client *http.Client, probe string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, probe, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusNoContent {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("Mihomo did not become ready for HTTP forwarding")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // Run actual traffic through the exact one-node YAML. All listeners, TLS
 // destinations and HTTP resources are local and all credentials synthetic.
 func TestSingleClashWithMihomo(t *testing.T) {
@@ -73,6 +101,9 @@ func TestSingleClashWithMihomo(t *testing.T) {
 	}
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "only-local-target") }))
 	defer origin.Close()
+	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer ready.Close()
+	readyPort := ready.Listener.Addr().(*net.TCPAddr).Port
 	decoy := httptest.NewUnstartedServer(http.NotFoundHandler())
 	decoy.Config.ErrorLog = log.New(io.Discard, "", 0)
 	decoy.TLS = &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}}
@@ -170,7 +201,7 @@ func TestSingleClashWithMihomo(t *testing.T) {
 			}
 			mixed := localPort(t)
 			name := proxy["name"].(string)
-			profile := proxySection(node) + fmt.Sprintf("mixed-port: %d\nallow-lan: false\nmode: rule\nrules:\n  - %q\n", mixed, "MATCH,"+name)
+			profile := proxySection(node) + fmt.Sprintf("mixed-port: %d\nallow-lan: false\nmode: rule\nrules:\n  - DST-PORT,%d,DIRECT\n  - %q\n", mixed, readyPort, "MATCH,"+name)
 			if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(profile), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -179,6 +210,7 @@ func TestSingleClashWithMihomo(t *testing.T) {
 			tr := &http.Transport{Proxy: http.ProxyURL(local)}
 			defer tr.CloseIdleConnections()
 			cli := &http.Client{Transport: tr, Timeout: 6 * time.Second}
+			waitMihomo(t, cli, ready.URL)
 			resp, err := cli.Get(origin.URL)
 			if err != nil {
 				t.Fatal(err)
